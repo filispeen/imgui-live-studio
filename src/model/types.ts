@@ -21,7 +21,10 @@ export type ContainerType =
   | 'Group'
   | 'TabBar'
   | 'TabItem'
-  | 'Table';
+  | 'Table'
+  | 'MenuBar'
+  | 'Menu'
+  | 'PopupModal';
 
 export type LeafWidgetType =
   | 'Text'
@@ -40,7 +43,10 @@ export type LeafWidgetType =
   | 'ColorEdit4'
   | 'ProgressBar'
   | 'PlotLines'
-  | 'Selectable';
+  | 'Selectable'
+  | 'MenuItem'
+  | 'Image'
+  | 'CustomCode';
 
 export type LayoutPrimitiveType =
   | 'SameLine'
@@ -85,7 +91,7 @@ export interface ImGuiWidgetProps {
   text?: string;
   /** Colored text RGBA */
   color?: RgbaColor;
-  /** Size for Button, Child, InputTextMultiline, ProgressBar, PlotLines, Dummy */
+  /** Size for Button, Child, InputTextMultiline, ProgressBar, PlotLines, Dummy, PopupModal */
   size?: Vec2;
   /** Default boolean for Checkbox, Selectable, CollapsingHeader, TreeNode */
   checked?: boolean;
@@ -124,6 +130,20 @@ export interface ImGuiWidgetProps {
   tableBorders?: boolean;
   tableRowBg?: boolean;
   tableResizable?: boolean;
+  /** MenuItem shortcut, selected state, and enabled flag */
+  shortcut?: string;
+  selected?: boolean;
+  enabled?: boolean;
+  /** PopupModal initial open flag */
+  openByDefault?: boolean;
+  /** Image placeholder texture identifier, dimensions, and UV coordinates */
+  textureId?: string;
+  width?: number;
+  height?: number;
+  uv0?: Vec2;
+  uv1?: Vec2;
+  /** CustomCode raw C++ snippet */
+  code?: string;
   /** Disabled state */
   disabled?: boolean;
   /** Full-width item (-FLT_MIN) */

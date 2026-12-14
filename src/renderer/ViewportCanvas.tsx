@@ -1,7 +1,8 @@
 import React, { useMemo, useRef } from 'react';
 import { Grid3X3, LocateFixed, MousePointer2, Play, Plus, RotateCcw } from 'lucide-react';
-import type { ProjectState, Vec2 } from '../model/types';
+import type { ImGuiWidgetNode, ProjectState, Vec2 } from '../model/types';
 import { buildImGuiCssStyle } from './imguiStyleVars';
+import { ImGuiWidgetRenderer } from './ImGuiWidgetRenderer';
 import { ImGuiWindowView } from './ImGuiWindowView';
 import type { ImGuiRuntimeState } from './runtimeState';
 
@@ -46,6 +47,10 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
   const visibleWindows = project.rootWindowIds
     .map((id) => project.nodes[id])
     .filter((n): n is Extract<typeof n, { type: 'Window' }> => Boolean(n && n.type === 'Window'));
+
+  const rootPopupModals = project.rootWindowIds
+    .map((id) => project.nodes[id])
+    .filter((n): n is ImGuiWidgetNode => Boolean(n && n.type === 'PopupModal' && n.visible));
 
   return (
     <main
@@ -139,28 +144,50 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
           className="imgui-canvas-root relative min-w-full min-h-full"
           style={imguiCssVars}
         >
-          {visibleWindows.length > 0 ? (
-            visibleWindows.map((win) => (
-              <ImGuiWindowView
-                key={win.id}
-                windowNode={win}
-                nodes={project.nodes}
-                mode={mode}
-                selectedId={project.selectedId}
-                snapToGrid={snapToGrid}
-                gridSize={gridSize}
-                zoom={zoom}
-                boundsRef={surfaceRef}
-                runtime={runtime}
-                onSelect={(id) => onSelect(id)}
-                onBeginTransaction={onBeginTransaction}
-                onCommitTransaction={onCommitTransaction}
-                onMoveWindow={onMoveWindow}
-                onResizeWindow={onResizeWindow}
-                onToggleCollapse={onToggleCollapse}
-                onUpdateRuntime={onUpdateRuntime}
-              />
-            ))
+          {visibleWindows.length > 0 || rootPopupModals.length > 0 ? (
+            <>
+              {visibleWindows.map((win) => (
+                <ImGuiWindowView
+                  key={win.id}
+                  windowNode={win}
+                  nodes={project.nodes}
+                  mode={mode}
+                  selectedId={project.selectedId}
+                  snapToGrid={snapToGrid}
+                  gridSize={gridSize}
+                  zoom={zoom}
+                  boundsRef={surfaceRef}
+                  runtime={runtime}
+                  onSelect={(id) => onSelect(id)}
+                  onBeginTransaction={onBeginTransaction}
+                  onCommitTransaction={onCommitTransaction}
+                  onMoveWindow={onMoveWindow}
+                  onResizeWindow={onResizeWindow}
+                  onToggleCollapse={onToggleCollapse}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ))}
+              {rootPopupModals.map((modal, idx) => (
+                <div
+                  key={modal.id}
+                  className="imgui-root-popup-anchor"
+                  style={{
+                    left: `${64 + idx * 36}px`,
+                    top: `${56 + idx * 36}px`,
+                  }}
+                >
+                  <ImGuiWidgetRenderer
+                    nodeId={modal.id}
+                    nodes={project.nodes}
+                    mode={mode}
+                    selectedId={project.selectedId}
+                    onSelect={(id) => onSelect(id)}
+                    runtime={runtime}
+                    onUpdateRuntime={onUpdateRuntime}
+                  />
+                </div>
+              ))}
+            </>
           ) : (
             <div className="absolute inset-0 flex items-center justify-center p-8">
               <div

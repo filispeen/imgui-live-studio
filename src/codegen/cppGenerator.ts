@@ -11,6 +11,7 @@ import {
 import {
   formatCppLiteral,
   formatFloat,
+  sanitizeCppComment,
   sanitizeCppIdentifier,
   WindowLabelDeduplicator,
 } from './cppEscape';
@@ -187,6 +188,30 @@ function collectStateBindings(project: ProjectState): {
           });
           break;
         }
+        case 'PopupModal': {
+          const varName = claimName(preferred);
+          widgetVarMap.set(node.id, varName);
+          bindings.push({
+            widgetId: node.id,
+            varName,
+            declaration: `bool ${varName} = ${node.props.openByDefault ? 'true' : 'false'};`,
+          });
+          break;
+        }
+        case 'Image': {
+          const texPreferred = node.cppVarName || node.props.textureId || `image_${node.label}`;
+          const varName = claimName(texPreferred);
+          widgetVarMap.set(node.id, varName);
+          const texComment = node.props.textureId
+            ? ` // textureId: ${sanitizeCppComment(node.props.textureId)}`
+            : '';
+          bindings.push({
+            widgetId: node.id,
+            varName,
+            declaration: `ImTextureID ${varName} = {};${texComment}`,
+          });
+          break;
+        }
         default:
           break;
       }
@@ -274,14 +299,24 @@ function generateStyleBlock(style: ImGuiStyleConfig, includeAll: boolean): strin
   return lines;
 }
 
-function emitWindowFlags(win: ImGuiWindowNode): string {
+function hasVisibleMenuBarChild(
+  children: readonly string[],
+  nodes: Record<string, SceneNode>,
+): boolean {
+  return children.some((cid) => {
+    const child = nodes[cid];
+    return Boolean(child && child.type === 'MenuBar' && child.visible);
+  });
+}
+
+function emitWindowFlags(win: ImGuiWindowNode, hasMenuBarChild: boolean): string {
   const flags: string[] = [];
   if (win.flags.noTitleBar) flags.push('ImGuiWindowFlags_NoTitleBar');
   if (win.flags.noResize) flags.push('ImGuiWindowFlags_NoResize');
   if (win.flags.noMove) flags.push('ImGuiWindowFlags_NoMove');
   if (win.flags.noCollapse) flags.push('ImGuiWindowFlags_NoCollapse');
   if (win.flags.noBackground) flags.push('ImGuiWindowFlags_NoBackground');
-  if (win.flags.menuBar) flags.push('ImGuiWindowFlags_MenuBar');
+  if (win.flags.menuBar || hasMenuBarChild) flags.push('ImGuiWindowFlags_MenuBar');
   return flags.length > 0 ? flags.join(' | ') : 'ImGuiWindowFlags_None';
 }
 
@@ -341,8 +376,16 @@ function emitWidgetNode(
       const w = node.props.size?.x ?? 0;
       const h = node.props.size?.y ?? 120;
       const childFlags = node.props.border !== false ? 'ImGuiChildFlags_Border' : 'ImGuiChildFlags_None';
-      out.push(`${pad}if (ImGui::BeginChild(${uniqueLabel}, ${formatImVec2(w, h)}, ${childFlags})) {`);
-      for (const cid of node.children) {
+      const hasMenuBar = hasVisibleMenuBarChild(node.children, nodes);
+      const winFlagsArg = hasMenuBar ? ', ImGuiWindowFlags_MenuBar' : '';
+      out.push(`${pad}if (ImGui::BeginChild(${uniqueLabel}, ${formatImVec2(w, h)}, ${childFlags}${winFlagsArg})) {`);
+      const orderedIds = hasMenuBar
+        ? [
+            ...node.children.filter((cid) => nodes[cid]?.type === 'MenuBar'),
+            ...node.children.filter((cid) => nodes[cid]?.type !== 'MenuBar'),
+          ]
+        : node.children;
+      for (const cid of orderedIds) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
           emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
@@ -549,6 +592,111 @@ function emitWidgetNode(
       out.push(`${pad}ImGui::Selectable(${uniqueLabel}, &state.${varName ?? 'selected'});`);
       break;
 
+    case 'MenuBar': {
+      out.push(`${pad}if (ImGui::BeginMenuBar()) {`);
+      for (const cid of node.children) {
+        const child = nodes[cid];
+        if (child && child.type !== 'Window') {
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+        }
+      }
+      out.push(`${pad}    ImGui::EndMenuBar();`);
+      out.push(`${pad}}`);
+      break;
+    }
+
+    case 'Menu': {
+      out.push(`${pad}if (ImGui::BeginMenu(${uniqueLabel})) {`);
+      for (const cid of node.children) {
+        const child = nodes[cid];
+        if (child && child.type !== 'Window') {
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+        }
+      }
+      out.push(`${pad}    ImGui::EndMenu();`);
+      out.push(`${pad}}`);
+      break;
+    }
+
+    case 'MenuItem': {
+      const hasShortcut = Boolean(node.props.shortcut && node.props.shortcut.length > 0);
+      const isSelected = Boolean(node.props.selected);
+      const isEnabled = node.props.enabled !== false;
+      if (!hasShortcut && !isSelected && isEnabled) {
+        out.push(`${pad}ImGui::MenuItem(${uniqueLabel});`);
+      } else {
+        const shortcutArg = hasShortcut ? formatCppLiteral(node.props.shortcut!) : 'nullptr';
+        out.push(
+          `${pad}ImGui::MenuItem(${uniqueLabel}, ${shortcutArg}, ${isSelected ? 'true' : 'false'}, ${isEnabled ? 'true' : 'false'});`,
+        );
+      }
+      break;
+    }
+
+    case 'PopupModal': {
+      const openVar = varName ?? 'popup_open';
+      const hasMenuBar = hasVisibleMenuBarChild(node.children, nodes);
+      const w = node.props.size?.x ?? 0;
+      const h = node.props.size?.y ?? 0;
+      const modalFlags: string[] = [];
+      if (w <= 0 && h <= 0) {
+        modalFlags.push('ImGuiWindowFlags_AlwaysAutoResize');
+      }
+      if (hasMenuBar) {
+        modalFlags.push('ImGuiWindowFlags_MenuBar');
+      }
+      const modalFlagExpr = modalFlags.length > 0 ? modalFlags.join(' | ') : 'ImGuiWindowFlags_None';
+
+      out.push(`${pad}if (state.${openVar} && !ImGui::IsPopupOpen(${uniqueLabel})) {`);
+      out.push(`${pad}    ImGui::OpenPopup(${uniqueLabel});`);
+      out.push(`${pad}}`);
+      if (w > 0 || h > 0) {
+        out.push(`${pad}ImGui::SetNextWindowSize(${formatImVec2(w, h)}, ImGuiCond_FirstUseEver);`);
+      }
+      out.push(`${pad}if (ImGui::BeginPopupModal(${uniqueLabel}, &state.${openVar}, ${modalFlagExpr})) {`);
+      const orderedIds = hasMenuBar
+        ? [
+            ...node.children.filter((cid) => nodes[cid]?.type === 'MenuBar'),
+            ...node.children.filter((cid) => nodes[cid]?.type !== 'MenuBar'),
+          ]
+        : node.children;
+      for (const cid of orderedIds) {
+        const child = nodes[cid];
+        if (child && child.type !== 'Window') {
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+        }
+      }
+      out.push(`${pad}    ImGui::EndPopup();`);
+      out.push(`${pad}}`);
+      break;
+    }
+
+    case 'Image': {
+      const field = varName ?? 'image_tex';
+      const w = Math.max(1, node.props.width ?? 160);
+      const h = Math.max(1, node.props.height ?? 96);
+      const uv0 = node.props.uv0 ?? { x: 0, y: 0 };
+      const uv1 = node.props.uv1 ?? { x: 1, y: 1 };
+      out.push(
+        `${pad}ImGui::Image(state.${field}, ${formatImVec2(w, h)}, ${formatImVec2(uv0.x, uv0.y)}, ${formatImVec2(uv1.x, uv1.y)});`,
+      );
+      break;
+    }
+
+    case 'CustomCode': {
+      const safeLabel = sanitizeCppComment(node.label);
+      out.push(safeLabel.length > 0 ? `${pad}// CustomCode: ${safeLabel}` : `${pad}// CustomCode`);
+      const rawCode = node.props.code ?? '';
+      for (const rawLine of rawCode.split(/\r?\n/)) {
+        if (rawLine.trim().length === 0) {
+          out.push('');
+        } else {
+          out.push(`${pad}${rawLine}`);
+        }
+      }
+      break;
+    }
+
     case 'SameLine': {
       const offset = node.props.offsetFromStartX ?? 0;
       const spacing = node.props.spacing ?? -1;
@@ -589,7 +737,7 @@ export function generateCppCode(
   const { bindings, widgetVarMap, radioGroupVarMap } = collectStateBindings(project);
 
   if (options.includeHeaders) {
-    const safeProjectTitle = project.name.replace(/[\r\n]+/g, ' ').trim();
+    const safeProjectTitle = sanitizeCppComment(project.name);
     lines.push('// Generated by ImGui Live Studio (C++17 / Dear ImGui)');
     lines.push(`// Project: ${safeProjectTitle}`);
     lines.push('#include "imgui.h"');
@@ -618,46 +766,62 @@ export function generateCppCode(
 
   if (options.includeRenderFn) {
     lines.push('inline void RenderUI(AppState& state) {');
-    const visibleWindows = project.rootWindowIds
-      .map((id) => project.nodes[id])
-      .filter((n): n is ImGuiWindowNode => Boolean(n && n.type === 'Window' && n.visible));
+    if (bindings.length === 0) {
+      lines.push('    (void)state;');
+    }
 
-    if (visibleWindows.length === 0) {
+    const visibleRoots = project.rootWindowIds
+      .map((id) => project.nodes[id])
+      .filter((n): n is SceneNode => Boolean(n && (n.type === 'Window' || n.type === 'PopupModal') && n.visible));
+
+    if (visibleRoots.length === 0) {
       lines.push('    // Add a Window node to generate ImGui::Begin/End blocks');
     } else {
-      const winDedup = new WindowLabelDeduplicator();
-      visibleWindows.forEach((win, idx) => {
+      const rootDedup = new WindowLabelDeduplicator();
+      visibleRoots.forEach((rootNode, idx) => {
         if (idx > 0) lines.push('');
-        const winLabel = formatCppLiteral(winDedup.resolve(win.label, win.id));
-        const flagExpr = emitWindowFlags(win);
-        lines.push(
-          `    ImGui::SetNextWindowPos(${formatImVec2(win.pos.x, win.pos.y)}, ImGuiCond_FirstUseEver);`,
-        );
-        lines.push(
-          `    ImGui::SetNextWindowSize(${formatImVec2(win.size.x, win.size.y)}, ImGuiCond_FirstUseEver);`,
-        );
-        lines.push(`    if (ImGui::Begin(${winLabel}, nullptr, ${flagExpr})) {`);
+        if (rootNode.type === 'Window') {
+          const hasMenuBarChild = hasVisibleMenuBarChild(rootNode.children, project.nodes);
+          const winLabel = formatCppLiteral(rootDedup.resolve(rootNode.label, rootNode.id));
+          const flagExpr = emitWindowFlags(rootNode, hasMenuBarChild);
+          lines.push(
+            `    ImGui::SetNextWindowPos(${formatImVec2(rootNode.pos.x, rootNode.pos.y)}, ImGuiCond_FirstUseEver);`,
+          );
+          lines.push(
+            `    ImGui::SetNextWindowSize(${formatImVec2(rootNode.size.x, rootNode.size.y)}, ImGuiCond_FirstUseEver);`,
+          );
+          lines.push(`    if (ImGui::Begin(${winLabel}, nullptr, ${flagExpr})) {`);
 
-        if (win.flags.menuBar) {
-          lines.push('        if (ImGui::BeginMenuBar()) {');
-          lines.push('            if (ImGui::BeginMenu("File")) {');
-          lines.push('                ImGui::MenuItem("Save Layout");');
-          lines.push('                ImGui::EndMenu();');
-          lines.push('            }');
-          lines.push('            ImGui::EndMenuBar();');
-          lines.push('        }');
-        }
-
-        const dedup = new WindowLabelDeduplicator();
-        for (const childId of win.children) {
-          const child = project.nodes[childId];
-          if (child && child.type !== 'Window') {
-            emitWidgetNode(child, project.nodes, dedup, widgetVarMap, radioGroupVarMap, 2, lines);
+          if (rootNode.flags.menuBar && !hasMenuBarChild) {
+            lines.push('        if (ImGui::BeginMenuBar()) {');
+            lines.push('            if (ImGui::BeginMenu("File")) {');
+            lines.push('                ImGui::MenuItem("Save Layout");');
+            lines.push('                ImGui::EndMenu();');
+            lines.push('            }');
+            lines.push('            ImGui::EndMenuBar();');
+            lines.push('        }');
           }
-        }
 
-        lines.push('    }');
-        lines.push('    ImGui::End();');
+          const dedup = new WindowLabelDeduplicator();
+          const orderedChildIds = hasMenuBarChild
+            ? [
+                ...rootNode.children.filter((cid) => project.nodes[cid]?.type === 'MenuBar'),
+                ...rootNode.children.filter((cid) => project.nodes[cid]?.type !== 'MenuBar'),
+              ]
+            : rootNode.children;
+
+          for (const childId of orderedChildIds) {
+            const child = project.nodes[childId];
+            if (child && child.type !== 'Window') {
+              emitWidgetNode(child, project.nodes, dedup, widgetVarMap, radioGroupVarMap, 2, lines);
+            }
+          }
+
+          lines.push('    }');
+          lines.push('    ImGui::End();');
+        } else {
+          emitWidgetNode(rootNode, project.nodes, rootDedup, widgetVarMap, radioGroupVarMap, 1, lines);
+        }
       });
     }
 

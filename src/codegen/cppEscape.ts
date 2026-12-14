@@ -104,3 +104,10 @@ export function formatFloat(value: number): string {
   const str = String(rounded);
   return str.includes('.') ? `${str}f` : `${str}.0f`;
 }
+
+/**
+ * Sanitizes arbitrary text for inclusion inside a single-line C++ `//` comment.
+ */
+export function sanitizeCppComment(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').trim();
+}

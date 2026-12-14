@@ -14,6 +14,10 @@ export interface ImGuiRuntimeState {
   collapsedWindows: Record<string, boolean>;
   /** Transient button click counters for live feedback */
   buttonClicks: Record<string, number>;
+  /** Open state overrides for PopupModal nodes in Interact Mode */
+  openPopups: Record<string, boolean>;
+  /** Open dropdown state for Menu nodes */
+  openMenus: Record<string, boolean>;
 }
 
 export function createEmptyRuntimeState(): ImGuiRuntimeState {
@@ -27,6 +31,8 @@ export function createEmptyRuntimeState(): ImGuiRuntimeState {
     radioGroups: {},
     collapsedWindows: {},
     buttonClicks: {},
+    openPopups: {},
+    openMenus: {},
   };
 }
 
@@ -92,4 +98,19 @@ export function getRuntimeRadioGroup(
 ): number {
   if (groupName in runtime.radioGroups) return runtime.radioGroups[groupName];
   return fallback;
+}
+
+export function getRuntimePopupOpen(
+  runtime: ImGuiRuntimeState,
+  node: ImGuiWidgetNode,
+): boolean {
+  if (node.id in runtime.openPopups) return runtime.openPopups[node.id];
+  return Boolean(node.props.openByDefault);
+}
+
+export function getRuntimeMenuOpen(
+  runtime: ImGuiRuntimeState,
+  menuId: string,
+): boolean {
+  return Boolean(runtime.openMenus[menuId]);
 }

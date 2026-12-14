@@ -38,24 +38,50 @@ export const CONTAINER_TYPES: ReadonlySet<NodeType> = new Set<NodeType>([
   'TabBar',
   'TabItem',
   'Table',
+  'MenuBar',
+  'Menu',
+  'PopupModal',
 ]);
 
 export function isContainerType(type: NodeType): boolean {
   return CONTAINER_TYPES.has(type);
 }
 
+export function isRootLevelType(type: NodeType): boolean {
+  return type === 'Window' || type === 'PopupModal';
+}
+
 /**
  * Validates parent-child admissibility per Dear ImGui hierarchy rules.
  * - `Window` can only live at the root level (never inside another node).
+ * - `PopupModal` can live at root level or directly inside a `Window`.
+ * - `MenuBar` can live inside `Window`, `Child`, or `PopupModal`.
+ * - `Menu` can live inside `MenuBar` or another `Menu`.
+ * - `MenuItem` can only live inside a `Menu`.
  * - `TabItem` can only be a direct child of `TabBar`.
- * - `TabBar` only accepts `TabItem` children.
+ * - `TabBar` accepts `TabItem` (and `CustomCode`) children.
+ * - `CustomCode` is allowed inside any container.
  * - Leaf widgets and layout primitives cannot accept children.
  */
 export function canAcceptChild(parentType: NodeType, childType: NodeType): boolean {
   if (childType === 'Window') return false;
   if (!isContainerType(parentType)) return false;
+  if (childType === 'CustomCode') return true;
+
   if (parentType === 'TabBar') return childType === 'TabItem';
+  if (parentType === 'MenuBar') return childType === 'Menu';
+  if (parentType === 'Menu') {
+    return childType === 'MenuItem' || childType === 'Menu' || childType === 'Separator';
+  }
+
   if (childType === 'TabItem') return false;
+  if (childType === 'MenuBar') {
+    return parentType === 'Window' || parentType === 'Child' || parentType === 'PopupModal';
+  }
+  if (childType === 'Menu') return false;
+  if (childType === 'MenuItem') return false;
+  if (childType === 'PopupModal') return parentType === 'Window';
+
   return true;
 }
 
@@ -77,6 +103,9 @@ export const PALETTE_CATALOG: readonly PaletteItemMeta[] = [
   { type: 'TabBar', label: 'TabBar', category: 'Containers', shortDesc: 'Tabbed container strip', isContainer: true },
   { type: 'TabItem', label: 'TabItem', category: 'Containers', shortDesc: 'Single tab inside TabBar', isContainer: true },
   { type: 'Table', label: 'Table', category: 'Containers', shortDesc: 'Multi-column data table', isContainer: true },
+  { type: 'MenuBar', label: 'MenuBar', category: 'Containers', shortDesc: 'Horizontal ImGui::BeginMenuBar strip', isContainer: true },
+  { type: 'Menu', label: 'Menu', category: 'Containers', shortDesc: 'Dropdown ImGui::BeginMenu list', isContainer: true },
+  { type: 'PopupModal', label: 'PopupModal', category: 'Containers', shortDesc: 'Modal ImGui::BeginPopupModal dialog', isContainer: true },
   // Widgets
   { type: 'Text', label: 'Text', category: 'Widgets', shortDesc: 'Standard single-line text', isContainer: false },
   { type: 'TextColored', label: 'TextColored', category: 'Widgets', shortDesc: 'Tinted status or accent text', isContainer: false },
@@ -95,6 +124,9 @@ export const PALETTE_CATALOG: readonly PaletteItemMeta[] = [
   { type: 'ProgressBar', label: 'ProgressBar', category: 'Widgets', shortDesc: 'Horizontal completion bar', isContainer: false },
   { type: 'PlotLines', label: 'PlotLines', category: 'Widgets', shortDesc: 'Sparkline / signal waveform', isContainer: false },
   { type: 'Selectable', label: 'Selectable', category: 'Widgets', shortDesc: 'Highlightable list row', isContainer: false },
+  { type: 'MenuItem', label: 'MenuItem', category: 'Widgets', shortDesc: 'Actionable menu entry with shortcut', isContainer: false },
+  { type: 'Image', label: 'Image', category: 'Widgets', shortDesc: 'Texture placeholder with UV rect', isContainer: false },
+  { type: 'CustomCode', label: 'CustomCode', category: 'Widgets', shortDesc: 'Raw C++ Dear ImGui code snippet', isContainer: false },
   // Layout
   { type: 'SameLine', label: 'SameLine', category: 'Layout', shortDesc: 'Place next item on same row', isContainer: false },
   { type: 'Separator', label: 'Separator', category: 'Layout', shortDesc: 'Horizontal divider rule', isContainer: false },
@@ -147,6 +179,12 @@ export function getDefaultWidgetProps(type: WidgetType): ImGuiWidgetProps {
         tableRowBg: true,
         tableResizable: true,
       };
+    case 'MenuBar':
+      return {};
+    case 'Menu':
+      return {};
+    case 'PopupModal':
+      return { openByDefault: false, size: { x: 0, y: 0 } };
     case 'Text':
       return { text: 'Sample status text' };
     case 'TextColored':
@@ -191,6 +229,20 @@ export function getDefaultWidgetProps(type: WidgetType): ImGuiWidgetProps {
       };
     case 'Selectable':
       return { checked: false };
+    case 'MenuItem':
+      return { shortcut: '', selected: false, enabled: true };
+    case 'Image':
+      return {
+        textureId: 'preview_tex',
+        width: 160,
+        height: 96,
+        uv0: { x: 0, y: 0 },
+        uv1: { x: 1, y: 1 },
+      };
+    case 'CustomCode':
+      return {
+        code: 'ImGui::TextUnformatted("Custom ImGui code");',
+      };
     case 'SameLine':
       return { offsetFromStartX: 0, spacing: -1 };
     case 'Separator':
@@ -218,6 +270,12 @@ export function getDefaultWidgetLabel(type: WidgetType): string {
       return 'General';
     case 'Table':
       return 'MetricsTable';
+    case 'MenuBar':
+      return 'MenuBar';
+    case 'Menu':
+      return 'File';
+    case 'PopupModal':
+      return 'Confirm Action';
     case 'Text':
       return 'Text';
     case 'TextColored':
@@ -252,6 +310,12 @@ export function getDefaultWidgetLabel(type: WidgetType): string {
       return 'Frame Graph';
     case 'Selectable':
       return 'Scene Entity';
+    case 'MenuItem':
+      return 'Open...';
+    case 'Image':
+      return 'Viewport Preview';
+    case 'CustomCode':
+      return 'Custom Code';
     case 'SameLine':
       return 'SameLine';
     case 'Separator':

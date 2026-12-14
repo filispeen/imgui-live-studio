@@ -620,11 +620,184 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </FieldRow>
         )}
 
+        {(widget.type === 'MenuBar' || widget.type === 'Menu') && (
+          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-text-muted)' }}>
+            {widget.type === 'MenuBar'
+              ? 'Add Menu nodes inside this MenuBar from the left palette.'
+              : 'Add MenuItem, nested Menu, or Separator nodes inside this Menu.'}
+          </p>
+        )}
+
+        {widget.type === 'MenuItem' && (
+          <>
+            <FieldRow label="Shortcut" htmlFor="prop-shortcut">
+              <input
+                id="prop-shortcut"
+                type="text"
+                placeholder="e.g. Ctrl+S"
+                value={p.shortcut ?? ''}
+                onChange={(e) => onUpdateWidgetProps(widget.id, { shortcut: e.target.value })}
+                className="studio-input font-mono-tabular w-full"
+              />
+            </FieldRow>
+            <FieldRow label="Menu State">
+              <div className="flex flex-wrap gap-3 text-xs">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(p.selected)}
+                    onChange={(e) => onUpdateWidgetProps(widget.id, { selected: e.target.checked })}
+                  />
+                  <span>Selected</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={p.enabled !== false}
+                    onChange={(e) => onUpdateWidgetProps(widget.id, { enabled: e.target.checked })}
+                  />
+                  <span>Enabled</span>
+                </label>
+              </div>
+            </FieldRow>
+          </>
+        )}
+
+        {widget.type === 'PopupModal' && (
+          <FieldRow label="Initial Open">
+            <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(p.openByDefault)}
+                onChange={(e) => onUpdateWidgetProps(widget.id, { openByDefault: e.target.checked })}
+              />
+              <span style={{ color: 'var(--studio-text-secondary)' }}>Open by default in Interact</span>
+            </label>
+          </FieldRow>
+        )}
+
+        {widget.type === 'Image' && (
+          <>
+            <FieldRow label="Texture ID" htmlFor="prop-texid">
+              <input
+                id="prop-texid"
+                type="text"
+                value={p.textureId ?? 'preview_tex'}
+                onChange={(e) => onUpdateWidgetProps(widget.id, { textureId: e.target.value })}
+                className="studio-input font-mono-tabular w-full"
+              />
+            </FieldRow>
+            <FieldRow label="Size (W, H)">
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  aria-label="Image width"
+                  min={1}
+                  max={4096}
+                  value={p.width ?? 160}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, { width: Math.max(1, Number(e.target.value) || 1) })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+                <input
+                  type="number"
+                  aria-label="Image height"
+                  min={1}
+                  max={4096}
+                  value={p.height ?? 96}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, { height: Math.max(1, Number(e.target.value) || 1) })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+              </div>
+            </FieldRow>
+            <FieldRow label="UV0 (U, V)">
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  aria-label="Image UV0 U"
+                  step={0.1}
+                  value={p.uv0?.x ?? 0}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, {
+                      uv0: { x: Number(e.target.value) || 0, y: p.uv0?.y ?? 0 },
+                    })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+                <input
+                  type="number"
+                  aria-label="Image UV0 V"
+                  step={0.1}
+                  value={p.uv0?.y ?? 0}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, {
+                      uv0: { x: p.uv0?.x ?? 0, y: Number(e.target.value) || 0 },
+                    })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+              </div>
+            </FieldRow>
+            <FieldRow label="UV1 (U, V)">
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="number"
+                  aria-label="Image UV1 U"
+                  step={0.1}
+                  value={p.uv1?.x ?? 1}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, {
+                      uv1: { x: Number(e.target.value) || 0, y: p.uv1?.y ?? 1 },
+                    })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+                <input
+                  type="number"
+                  aria-label="Image UV1 V"
+                  step={0.1}
+                  value={p.uv1?.y ?? 1}
+                  onChange={(e) =>
+                    onUpdateWidgetProps(widget.id, {
+                      uv1: { x: p.uv1?.x ?? 1, y: Number(e.target.value) || 0 },
+                    })
+                  }
+                  className="studio-input font-mono-tabular w-full"
+                />
+              </div>
+            </FieldRow>
+          </>
+        )}
+
+        {widget.type === 'CustomCode' && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="prop-custom-code"
+              className="block text-xs"
+              style={{ color: 'var(--studio-text-secondary)' }}
+            >
+              C++ Code Snippet
+            </label>
+            <textarea
+              id="prop-custom-code"
+              rows={5}
+              spellCheck={false}
+              value={p.code ?? ''}
+              onChange={(e) => onUpdateWidgetProps(widget.id, { code: e.target.value })}
+              className="studio-input font-mono-tabular w-full py-1.5 h-auto resize-y leading-relaxed"
+            />
+          </div>
+        )}
+
         {(widget.type === 'Button' ||
           widget.type === 'Child' ||
           widget.type === 'InputTextMultiline' ||
           widget.type === 'PlotLines' ||
-          widget.type === 'Dummy') && (
+          widget.type === 'Dummy' ||
+          widget.type === 'PopupModal') && (
           <FieldRow label="Size (W, H)">
             <div className="grid grid-cols-2 gap-1.5">
               <input
@@ -667,7 +840,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </FieldRow>
         )}
 
-        {widget.type !== 'SameLine' && widget.type !== 'Separator' && widget.type !== 'Spacing' && widget.type !== 'Dummy' && (
+        {widget.type !== 'SameLine' &&
+          widget.type !== 'Separator' &&
+          widget.type !== 'Spacing' &&
+          widget.type !== 'Dummy' &&
+          widget.type !== 'CustomCode' && (
           <FieldRow label="Flags">
             <div className="flex flex-wrap gap-3 text-xs">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">

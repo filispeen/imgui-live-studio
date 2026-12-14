@@ -32,7 +32,7 @@ function createHarness(initial: ProjectState = createEmptyProjectState('Test Stu
   };
 }
 
-test('imgui_list_capabilities returns all 29 widgets, 5 presets, 44 colors, and 4 templates', () => {
+test('imgui_list_capabilities returns all 35 widgets, 5 presets, 44 colors, and 4 templates', () => {
   const h = createHarness();
   const result = h.runTool('imgui_list_capabilities') as {
     widgetCount: number;
@@ -42,8 +42,8 @@ test('imgui_list_capabilities returns all 29 widgets, 5 presets, 44 colors, and 
     templates: Array<{ id: string }>;
   };
 
-  assert.equal(result.widgetCount, 29);
-  assert.equal(result.widgetTypes.length, 29);
+  assert.equal(result.widgetCount, 35);
+  assert.equal(result.widgetTypes.length, 35);
   assert.equal(result.stylePresets.length, 5);
   assert.equal(result.colorSlots.length, 44);
   assert.equal(result.templates.length, 4);

@@ -304,20 +304,25 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             {filteredPalette.map((item) => {
               const canInsert =
                 item.type === 'Window' ||
+                item.type === 'PopupModal' ||
                 resolveTargetContainerId(project, item.type, project.selectedId) !== null;
+              const disabledReason =
+                item.type === 'TabItem'
+                  ? 'Add a TabBar first to insert a TabItem'
+                  : item.type === 'Menu'
+                  ? 'Add a MenuBar first to insert a Menu'
+                  : item.type === 'MenuItem'
+                  ? 'Add a Menu first to insert a MenuItem'
+                  : item.type === 'MenuBar'
+                  ? 'Select a Window, Child, or PopupModal to insert a MenuBar'
+                  : 'Add a Window first';
               return (
                 <button
                   key={item.type}
                   type="button"
                   disabled={!canInsert}
                   onClick={() => onAddNode(item.type)}
-                  title={
-                    canInsert
-                      ? `Add ${item.label}: ${item.shortDesc}`
-                      : item.type === 'TabItem'
-                      ? 'Add a TabBar first to insert a TabItem'
-                      : 'Add a Window first'
-                  }
+                  title={canInsert ? `Add ${item.label}: ${item.shortDesc}` : disabledReason}
                   className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xs text-left border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   style={{
                     backgroundColor: 'var(--studio-surface-2)',

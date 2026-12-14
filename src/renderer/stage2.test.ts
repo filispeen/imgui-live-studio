@@ -13,7 +13,9 @@ import {
   createEmptyRuntimeState,
   getRuntimeActiveTab,
   getRuntimeBool,
+  getRuntimeMenuOpen,
   getRuntimeNumber,
+  getRuntimePopupOpen,
 } from './runtimeState';
 
 test('buildImGuiCssVars maps Dark, Light, Classic presets accurately and clamps alpha', () => {
@@ -96,4 +98,30 @@ test('runtime state helpers cleanly resolve interactive overrides for Interact M
   assert.equal(getRuntimeBool(runtime, chk, false), true);
   assert.equal(getRuntimeNumber(runtime, slider, 0.25), 0.85);
   assert.equal(getRuntimeActiveTab(runtime, 'tb1', ['tab_a', 'tab_b']), 'tab_b');
+});
+
+test('runtime state handles PopupModal openByDefault/toggle and Menu dropdown state', () => {
+  const closedModal = createWidgetNode('PopupModal', 'w1', {
+    id: 'pm_closed',
+    props: { openByDefault: false },
+  });
+  const openModal = createWidgetNode('PopupModal', 'w1', {
+    id: 'pm_open',
+    props: { openByDefault: true },
+  });
+  let runtime = createEmptyRuntimeState();
+
+  assert.equal(getRuntimePopupOpen(runtime, closedModal), false);
+  assert.equal(getRuntimePopupOpen(runtime, openModal), true);
+  assert.equal(getRuntimeMenuOpen(runtime, 'menu_file'), false);
+
+  runtime = {
+    ...runtime,
+    openPopups: { pm_closed: true, pm_open: false },
+    openMenus: { menu_file: true },
+  };
+
+  assert.equal(getRuntimePopupOpen(runtime, closedModal), true);
+  assert.equal(getRuntimePopupOpen(runtime, openModal), false);
+  assert.equal(getRuntimeMenuOpen(runtime, 'menu_file'), true);
 });

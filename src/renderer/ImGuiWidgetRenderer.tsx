@@ -16,11 +16,27 @@ import {
   getRuntimeBool,
   getRuntimeColor,
   getRuntimeComboIndex,
+  getRuntimeMenuOpen,
   getRuntimeNumber,
+  getRuntimePopupOpen,
   getRuntimeRadioGroup,
   getRuntimeString,
   type ImGuiRuntimeState,
 } from './runtimeState';
+
+function hasSelectedDescendant(
+  nodes: Record<string, SceneNode>,
+  ancestorId: string,
+  selectedId: string | null,
+): boolean {
+  if (!selectedId || selectedId === ancestorId) return false;
+  let cursor: SceneNode | undefined = nodes[selectedId];
+  while (cursor && cursor.type !== 'Window' && cursor.parentId !== '') {
+    if (cursor.parentId === ancestorId) return true;
+    cursor = nodes[cursor.parentId];
+  }
+  return false;
+}
 
 export interface WidgetRendererProps {
   nodeId: string;
@@ -227,18 +243,29 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
         const w = widget.props.size?.x ?? 0;
         const h = widget.props.size?.y ?? 120;
         const hasBorder = widget.props.border !== false;
+        const menuBarIds = widget.children.filter((cid) => {
+          const c = nodes[cid];
+          return c && c.type === 'MenuBar' && c.visible;
+        });
+        const bodyChildIds = widget.children.filter((cid) => {
+          const c = nodes[cid];
+          return !c || c.type !== 'MenuBar';
+        });
         return (
           <div
-            className={`imgui-child-region ${hasBorder ? 'imgui-child-bordered' : ''}`}
+            className={`imgui-child-region ${hasBorder ? 'imgui-child-bordered' : ''} ${
+              menuBarIds.length > 0 ? 'imgui-child-with-menubar' : ''
+            }`}
             style={{
               width: w > 0 ? `${w}px` : '100%',
               height: h > 0 ? `${h}px` : 'auto',
               minHeight: h > 0 ? `${h}px` : '48px',
             }}
           >
-            {widget.children.length > 0 ? (
-              <ImGuiChildrenRenderer
-                childIds={widget.children}
+            {menuBarIds.map((mbId) => (
+              <ImGuiWidgetRenderer
+                key={mbId}
+                nodeId={mbId}
                 nodes={nodes}
                 mode={mode}
                 selectedId={selectedId}
@@ -246,9 +273,23 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 runtime={runtime}
                 onUpdateRuntime={onUpdateRuntime}
               />
-            ) : (
-              isEdit && <div className="imgui-empty-slot">Empty Child ({widget.label})</div>
-            )}
+            ))}
+            <div className={menuBarIds.length > 0 ? 'imgui-child-body-inner' : undefined}>
+              {bodyChildIds.length > 0 ? (
+                <ImGuiChildrenRenderer
+                  childIds={bodyChildIds}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ) : (
+                menuBarIds.length === 0 &&
+                isEdit && <div className="imgui-empty-slot">Empty Child ({widget.label})</div>
+              )}
+            </div>
           </div>
         );
       }
@@ -284,7 +325,7 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
           const tabNode = nodes[tid];
           if (!tabNode || !selectedId) return false;
           let cursor: SceneNode | undefined = nodes[selectedId];
-          while (cursor && cursor.type !== 'Window') {
+          while (cursor && cursor.type !== 'Window' && cursor.parentId !== '') {
             if (cursor.parentId === tid) return true;
             cursor = nodes[cursor.parentId];
           }
@@ -848,6 +889,341 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
           >
             {widget.label}
           </button>
+        );
+      }
+
+      case 'MenuBar': {
+        const visibleChildren = widget.children.filter((cid) => nodes[cid]?.visible);
+        return (
+          <div
+            className="imgui-menu-bar imgui-menu-bar-node"
+            role="menubar"
+            aria-label={widget.label}
+          >
+            {visibleChildren.length > 0 ? (
+              visibleChildren.map((cid) => (
+                <ImGuiWidgetRenderer
+                  key={cid}
+                  nodeId={cid}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ))
+            ) : (
+              isEdit && <span className="imgui-menu-empty-hint">Empty MenuBar — add Menu</span>
+            )}
+          </div>
+        );
+      }
+
+      case 'Menu': {
+        const parentNode = nodes[widget.parentId];
+        const isSubmenu = parentNode?.type === 'Menu';
+        const runtimeOpen = getRuntimeMenuOpen(runtime, widget.id);
+        const isOpen = isEdit
+          ? selectedId === widget.id ||
+            hasSelectedDescendant(nodes, widget.id, selectedId) ||
+            runtimeOpen
+          : runtimeOpen;
+
+        const handleMenuClick = (e: React.MouseEvent) => {
+          e.stopPropagation();
+          if (isEdit) {
+            onSelect(widget.id);
+          }
+          if (isDisabled) return;
+          onUpdateRuntime((prev) => {
+            const nextMenus = { ...prev.openMenus };
+            if (!isSubmenu && parentNode) {
+              for (const siblingId of parentNode.children) {
+                if (siblingId !== widget.id) {
+                  nextMenus[siblingId] = false;
+                }
+              }
+            }
+            nextMenus[widget.id] = !runtimeOpen;
+            return { ...prev, openMenus: nextMenus };
+          });
+        };
+
+        return (
+          <div className={`imgui-menu-host ${isSubmenu ? 'imgui-menu-submenu-host' : ''}`}>
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              disabled={isDisabled}
+              className={
+                isSubmenu
+                  ? `imgui-menu-row-btn ${isOpen ? 'imgui-menu-trigger-open' : ''}`
+                  : `imgui-menu-trigger ${isOpen ? 'imgui-menu-trigger-open' : ''}`
+              }
+              onClick={handleMenuClick}
+            >
+              <span>{widget.label}</span>
+              {isSubmenu && (
+                <span className="imgui-menu-submenu-arrow" aria-hidden="true">
+                  ▸
+                </span>
+              )}
+            </button>
+
+            {isOpen && (
+              <div
+                role="menu"
+                aria-label={widget.label}
+                className={`imgui-menu-dropdown ${isSubmenu ? 'imgui-menu-dropdown-sub' : ''}`}
+              >
+                {widget.children.length > 0 ? (
+                  widget.children.map((cid) => (
+                    <ImGuiWidgetRenderer
+                      key={cid}
+                      nodeId={cid}
+                      nodes={nodes}
+                      mode={mode}
+                      selectedId={selectedId}
+                      onSelect={onSelect}
+                      runtime={runtime}
+                      onUpdateRuntime={onUpdateRuntime}
+                    />
+                  ))
+                ) : (
+                  <div className="imgui-empty-slot">Empty Menu</div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'MenuItem': {
+        const itemEnabled = widget.props.enabled !== false && !isDisabled;
+        const selected = isEdit
+          ? Boolean(widget.props.selected)
+          : getRuntimeBool(runtime, widget, Boolean(widget.props.selected));
+        return (
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={selected}
+            disabled={!itemEnabled}
+            className={`imgui-menu-row-btn ${!itemEnabled ? 'imgui-menu-row-disabled' : ''}`}
+            onClick={(e) => {
+              if (isEdit) return;
+              e.stopPropagation();
+              if (!itemEnabled) return;
+              onUpdateRuntime((prev) => ({
+                ...prev,
+                booleans: { ...prev.booleans, [widget.id]: !selected },
+                buttonClicks: {
+                  ...prev.buttonClicks,
+                  [widget.id]: (prev.buttonClicks[widget.id] ?? 0) + 1,
+                },
+              }));
+            }}
+          >
+            <span className="imgui-menu-row-label">{widget.label}</span>
+            <span className="imgui-menu-row-meta">
+              {widget.props.shortcut && (
+                <span className="imgui-menu-shortcut">{widget.props.shortcut}</span>
+              )}
+              {selected && (
+                <span className="imgui-menu-check" aria-hidden="true">
+                  ✓
+                </span>
+              )}
+            </span>
+          </button>
+        );
+      }
+
+      case 'PopupModal': {
+        const modalW = widget.props.size?.x ?? 0;
+        const modalH = widget.props.size?.y ?? 0;
+        const isOpen = isEdit ? true : getRuntimePopupOpen(runtime, widget);
+        const menuBarIds = widget.children.filter((cid) => {
+          const c = nodes[cid];
+          return c && c.type === 'MenuBar' && c.visible;
+        });
+        const bodyChildIds = widget.children.filter((cid) => {
+          const c = nodes[cid];
+          return !c || c.type !== 'MenuBar';
+        });
+
+        if (!isEdit && !isOpen) {
+          return (
+            <button
+              type="button"
+              disabled={isDisabled}
+              className="imgui-button imgui-popup-trigger-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  openPopups: { ...prev.openPopups, [widget.id]: true },
+                }));
+              }}
+            >
+              Open {widget.label}
+            </button>
+          );
+        }
+
+        const modalCard = (
+          <div
+            role="dialog"
+            aria-modal={!isEdit}
+            aria-label={widget.label}
+            className={`imgui-popup-modal ${!isEdit ? 'imgui-popup-modal-live' : ''}`}
+            style={{
+              width: modalW > 0 ? `${modalW}px` : undefined,
+              height: modalH > 0 ? `${modalH}px` : undefined,
+            }}
+            onClick={(e) => {
+              if (!isEdit) e.stopPropagation();
+            }}
+          >
+            <div className="imgui-popup-title-bar">
+              <span className="imgui-title-text">{widget.label}</span>
+              {isEdit ? (
+                <span className="imgui-popup-badge">
+                  {widget.props.openByDefault ? 'Modal · Open' : 'Modal'}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Close ${widget.label}`}
+                  className="imgui-popup-close-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateRuntime((prev) => ({
+                      ...prev,
+                      openPopups: { ...prev.openPopups, [widget.id]: false },
+                    }));
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            {menuBarIds.map((mbId) => (
+              <ImGuiWidgetRenderer
+                key={mbId}
+                nodeId={mbId}
+                nodes={nodes}
+                mode={mode}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                runtime={runtime}
+                onUpdateRuntime={onUpdateRuntime}
+              />
+            ))}
+
+            <div className="imgui-popup-body">
+              {bodyChildIds.length > 0 ? (
+                <ImGuiChildrenRenderer
+                  childIds={bodyChildIds}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ) : (
+                menuBarIds.length === 0 && (
+                  <div className="imgui-empty-slot">Empty PopupModal — add widgets inside</div>
+                )
+              )}
+            </div>
+          </div>
+        );
+
+        if (!isEdit) {
+          return (
+            <div
+              className="imgui-popup-backdrop"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  openPopups: { ...prev.openPopups, [widget.id]: false },
+                }));
+              }}
+            >
+              {modalCard}
+            </div>
+          );
+        }
+
+        return modalCard;
+      }
+
+      case 'Image': {
+        const w = Math.max(16, Math.round(widget.props.width ?? 160));
+        const h = Math.max(16, Math.round(widget.props.height ?? 96));
+        const texId = widget.props.textureId?.trim() || 'texture_0';
+        const uv0 = widget.props.uv0 ?? { x: 0, y: 0 };
+        const uv1 = widget.props.uv1 ?? { x: 1, y: 1 };
+        const hasCustomUv =
+          uv0.x !== 0 || uv0.y !== 0 || uv1.x !== 1 || uv1.y !== 1;
+        return (
+          <div
+            className="imgui-image-placeholder"
+            style={{
+              width: `${w}px`,
+              maxWidth: '100%',
+              height: `${h}px`,
+            }}
+            aria-label={`Image placeholder ${texId} (${w} by ${h})`}
+          >
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              className="imgui-image-crosshair"
+              aria-hidden="true"
+            >
+              <line x1="0" y1="0" x2="100" y2="100" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+              <line x1="100" y1="0" x2="0" y2="100" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            </svg>
+            <div className="imgui-image-meta">
+              <span className="imgui-image-texid">{texId}</span>
+              <span className="imgui-image-dims tabular-nums">
+                {w}×{h}
+                {hasCustomUv ? ` · UV(${uv0.x},${uv0.y})→(${uv1.x},${uv1.y})` : ''}
+              </span>
+            </div>
+          </div>
+        );
+      }
+
+      case 'CustomCode': {
+        const rawCode = widget.props.code ?? '';
+        const lines = rawCode.split(/\r?\n/);
+        const previewLines = lines.slice(0, 4).join('\n');
+        const truncated = lines.length > 4;
+        return (
+          <div className="imgui-custom-code-card" aria-label={`Custom C++ code block ${widget.label}`}>
+            <div className="imgui-custom-code-header">
+              <span className="imgui-custom-code-title">
+                <span className="imgui-custom-code-glyph" aria-hidden="true">&lt;/&gt;</span>
+                <span>{widget.label}</span>
+              </span>
+              <span className="imgui-custom-code-lines tabular-nums">
+                {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+              </span>
+            </div>
+            <pre className="imgui-custom-code-preview">
+              {previewLines.trim().length > 0 ? previewLines : '// empty snippet'}
+              {truncated ? '\n…' : ''}
+            </pre>
+          </div>
         );
       }
 

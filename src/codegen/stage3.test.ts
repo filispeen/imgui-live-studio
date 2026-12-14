@@ -130,3 +130,121 @@ test('C++ generator emits required headers (#include <array>, <cfloat>, imgui.h)
   const expectedMinLen = new TextEncoder().encode(longCyrillic).length + 1;
   assert.ok(safeCode.includes(`[${expectedMinLen}] = u8"`));
 });
+
+test('C++17 generator emits valid, balanced code for MenuBar, Menu, MenuItem, PopupModal, Image, and CustomCode', () => {
+  let project = createEmptyProjectState('Stage1 New Elements');
+  const winId = project.rootWindowIds[0];
+
+  // Add MenuBar (auto-seeds File -> Save) and an extra submenu + disabled MenuItem
+  project = addWidgetToProject(project, 'MenuBar', winId);
+  const menuBarId = project.selectedId!;
+  const fileMenuId = project.nodes[menuBarId].children[0];
+
+  project = addWidgetToProject(project, 'Menu', fileMenuId);
+  const recentMenuId = project.selectedId!;
+  project.nodes[recentMenuId] = { ...project.nodes[recentMenuId], label: 'Recent' };
+
+  project = addWidgetToProject(project, 'MenuItem', recentMenuId);
+  const itemId = project.selectedId!;
+  const itemNode = project.nodes[itemId];
+  if (itemNode.type !== 'Window') {
+    project.nodes[itemId] = {
+      ...itemNode,
+      label: 'Clear History',
+      props: { shortcut: 'Ctrl+Shift+X', selected: true, enabled: false },
+    };
+  }
+
+  // Add Image placeholder
+  project = addWidgetToProject(project, 'Image', winId);
+  const imgId = project.selectedId!;
+  const imgNode = project.nodes[imgId];
+  if (imgNode.type !== 'Window') {
+    project.nodes[imgId] = {
+      ...imgNode,
+      props: {
+        textureId: 'scene_rt',
+        width: 320,
+        height: 180,
+        uv0: { x: 0, y: 1 },
+        uv1: { x: 1, y: 0 },
+      },
+    };
+  }
+
+  // Add CustomCode with multiline snippet
+  project = addWidgetToProject(project, 'CustomCode', winId);
+  const codeId = project.selectedId!;
+  const codeNode = project.nodes[codeId];
+  if (codeNode.type !== 'Window') {
+    project.nodes[codeId] = {
+      ...codeNode,
+      label: 'FPS Overlay',
+      props: {
+        code: 'const float fps = ImGui::GetIO().Framerate;\nImGui::Text("FPS: %.1f", fps);',
+      },
+    };
+  }
+
+  // Add PopupModal inside Window and another at root level
+  project = addWidgetToProject(project, 'PopupModal', winId);
+  const winModalId = project.selectedId!;
+  const winModalNode = project.nodes[winModalId];
+  if (winModalNode.type !== 'Window') {
+    project.nodes[winModalId] = {
+      ...winModalNode,
+      label: 'Delete Confirm',
+      cppVarName: 'confirm_delete_open',
+      props: { openByDefault: true, size: { x: 0, y: 0 } },
+    };
+  }
+  project = addWidgetToProject(project, 'Text', winModalId);
+
+  project = addWidgetToProject(project, 'PopupModal', null);
+  const rootModalId = project.selectedId!;
+  const rootModalNode = project.nodes[rootModalId];
+  if (rootModalNode.type !== 'Window') {
+    project.nodes[rootModalId] = {
+      ...rootModalNode,
+      label: 'About Dialog',
+      cppVarName: 'about_open',
+      props: { openByDefault: false, size: { x: 360, y: 200 } },
+    };
+  }
+
+  const cpp = generateCppCode(project, DEFAULT_CPP_OPTIONS);
+
+  // Window automatically gets ImGuiWindowFlags_MenuBar when containing MenuBar child
+  assert.ok(cpp.includes('ImGuiWindowFlags_MenuBar'));
+  // Balanced MenuBar / Menu / PopupModal calls
+  assert.equal(countOccurrences(cpp, /ImGui::BeginMenuBar\(\)/g), countOccurrences(cpp, /ImGui::EndMenuBar\(\);/g));
+  assert.equal(countOccurrences(cpp, /ImGui::BeginMenu\(/g), countOccurrences(cpp, /ImGui::EndMenu\(\);/g));
+  assert.equal(countOccurrences(cpp, /ImGui::BeginPopupModal\(/g), countOccurrences(cpp, /ImGui::EndPopup\(\);/g));
+  assert.equal(countOccurrences(cpp, /ImGui::BeginMenuBar\(\)/g), 1);
+  assert.equal(countOccurrences(cpp, /ImGui::BeginMenu\(/g), 2);
+  assert.equal(countOccurrences(cpp, /ImGui::BeginPopupModal\(/g), 2);
+
+  // MenuItem arguments
+  assert.ok(cpp.includes('ImGui::MenuItem("Save", "Ctrl+S", false, true);'));
+  assert.ok(cpp.includes('ImGui::MenuItem("Clear History", "Ctrl+Shift+X", true, false);'));
+
+  // Image binding and ImGui::Image call with UVs
+  assert.ok(cpp.includes('ImTextureID scene_rt = {}; // textureId: scene_rt'));
+  assert.ok(
+    cpp.includes(
+      'ImGui::Image(state.scene_rt, ImVec2(320.0f, 180.0f), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));',
+    ),
+  );
+
+  // CustomCode comment and indented lines
+  assert.ok(cpp.includes('        // CustomCode: FPS Overlay'));
+  assert.ok(cpp.includes('        const float fps = ImGui::GetIO().Framerate;'));
+  assert.ok(cpp.includes('        ImGui::Text("FPS: %.1f", fps);'));
+
+  // PopupModal state bindings & calls (nested + root)
+  assert.ok(cpp.includes('bool confirm_delete_open = true;'));
+  assert.ok(cpp.includes('bool about_open = false;'));
+  assert.ok(cpp.includes('ImGui::BeginPopupModal("Delete Confirm", &state.confirm_delete_open, ImGuiWindowFlags_AlwaysAutoResize)'));
+  assert.ok(cpp.includes('ImGui::SetNextWindowSize(ImVec2(360.0f, 200.0f), ImGuiCond_FirstUseEver);'));
+  assert.ok(cpp.includes('ImGui::BeginPopupModal("About Dialog", &state.about_open, ImGuiWindowFlags_None)'));
+});

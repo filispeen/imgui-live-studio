@@ -5,7 +5,7 @@ import type {
   SceneNode,
   Vec2,
 } from '../model/types';
-import { ImGuiChildrenRenderer } from './ImGuiWidgetRenderer';
+import { ImGuiChildrenRenderer, ImGuiWidgetRenderer } from './ImGuiWidgetRenderer';
 import type { ImGuiRuntimeState } from './runtimeState';
 
 export interface ImGuiWindowViewProps {
@@ -207,33 +207,61 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
         </div>
       )}
 
-      {!isCollapsed && windowNode.flags.menuBar && (
-        <div className="imgui-menu-bar" role="menubar" aria-label={`${windowNode.label} menu`}>
-          <span className="imgui-menu-item">File</span>
-          <span className="imgui-menu-item">Edit</span>
-          <span className="imgui-menu-item">View</span>
-        </div>
-      )}
+      {!isCollapsed && (() => {
+        const menuBarIds = windowNode.children.filter((cid) => {
+          const child = nodes[cid];
+          return child && child.type === 'MenuBar' && child.visible;
+        });
+        const bodyChildIds = windowNode.children.filter((cid) => {
+          const child = nodes[cid];
+          return !child || child.type !== 'MenuBar';
+        });
 
-      {!isCollapsed && (
-        <div className="imgui-window-body">
-          {windowNode.children.length > 0 ? (
-            <ImGuiChildrenRenderer
-              childIds={windowNode.children}
-              nodes={nodes}
-              mode={mode}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              runtime={runtime}
-              onUpdateRuntime={onUpdateRuntime}
-            />
-          ) : (
-            <div className="imgui-empty-window">
-              Empty window — add widgets from the left palette
+        return (
+          <>
+            {menuBarIds.length > 0 ? (
+              menuBarIds.map((mbId) => (
+                <ImGuiWidgetRenderer
+                  key={mbId}
+                  nodeId={mbId}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ))
+            ) : (
+              windowNode.flags.menuBar && (
+                <div className="imgui-menu-bar" role="menubar" aria-label={`${windowNode.label} menu`}>
+                  <span className="imgui-menu-item">File</span>
+                  <span className="imgui-menu-item">Edit</span>
+                  <span className="imgui-menu-item">View</span>
+                </div>
+              )
+            )}
+
+            <div className="imgui-window-body">
+              {bodyChildIds.length > 0 ? (
+                <ImGuiChildrenRenderer
+                  childIds={bodyChildIds}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              ) : menuBarIds.length === 0 ? (
+                <div className="imgui-empty-window">
+                  Empty window — add widgets from the left palette
+                </div>
+              ) : null}
             </div>
-          )}
-        </div>
-      )}
+          </>
+        );
+      })()}
 
       {canResize && (
         <div

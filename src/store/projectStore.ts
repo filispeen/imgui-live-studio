@@ -73,6 +73,10 @@ export function isDescendantOf(
   return false;
 }
 
+function isNestedWidgetNode(node: SceneNode): node is ImGuiWidgetNode {
+  return node.type !== 'Window' && node.parentId !== '';
+}
+
 /** Resolve the best valid container target for adding a new widget given a preferred target ID */
 export function resolveTargetContainerId(
   project: ProjectState,
@@ -85,12 +89,12 @@ export function resolveTargetContainerId(
       if (canAcceptChild(cursor.type, childType)) {
         return cursor.id;
       }
-      if (cursor.type === 'Window') break;
+      if (!isNestedWidgetNode(cursor)) break;
       cursor = project.nodes[cursor.parentId];
     }
   }
 
-  // Fallback: check root windows (and for TabItem, search for any TabBar)
+  // Fallback searches for specialized Dear ImGui container children
   if (childType === 'TabItem') {
     for (const node of Object.values(project.nodes)) {
       if (node.type === 'TabBar') return node.id;
@@ -98,7 +102,44 @@ export function resolveTargetContainerId(
     return null;
   }
 
-  return project.rootWindowIds[0] ?? null;
+  if (childType === 'Menu') {
+    for (const node of Object.values(project.nodes)) {
+      if (node.type === 'MenuBar' || node.type === 'Menu') return node.id;
+    }
+    return null;
+  }
+
+  if (childType === 'MenuItem') {
+    for (const node of Object.values(project.nodes)) {
+      if (node.type === 'Menu') return node.id;
+    }
+    return null;
+  }
+
+  if (childType === 'MenuBar') {
+    for (const rootId of project.rootWindowIds) {
+      const root = project.nodes[rootId];
+      if (root && canAcceptChild(root.type, 'MenuBar')) return root.id;
+    }
+    for (const node of Object.values(project.nodes)) {
+      if (canAcceptChild(node.type, 'MenuBar')) return node.id;
+    }
+    return null;
+  }
+
+  if (childType === 'PopupModal') {
+    for (const rootId of project.rootWindowIds) {
+      const root = project.nodes[rootId];
+      if (root && root.type === 'Window') return root.id;
+    }
+    return null;
+  }
+
+  for (const rootId of project.rootWindowIds) {
+    const root = project.nodes[rootId];
+    if (root && canAcceptChild(root.type, childType)) return root.id;
+  }
+  return null;
 }
 
 export function addWindowToProject(
@@ -128,12 +169,42 @@ export function addWidgetToProject(
   targetParentId?: string | null,
   insertIndex?: number,
 ): ProjectState {
+  // PopupModal can be added at top-level root when explicitly requested (targetParentId === null)
+  // or when no root Window exists yet.
+  if (widgetType === 'PopupModal' && targetParentId === null) {
+    const rootModal = createWidgetNode('PopupModal', '');
+    return {
+      ...project,
+      rootWindowIds: [...project.rootWindowIds, rootModal.id],
+      nodes: {
+        ...project.nodes,
+        [rootModal.id]: rootModal,
+      },
+      selectedId: rootModal.id,
+    };
+  }
+
   const parentId = resolveTargetContainerId(
     project,
     widgetType,
     targetParentId !== undefined ? targetParentId : project.selectedId,
   );
-  if (!parentId) return project;
+
+  if (!parentId) {
+    if (widgetType === 'PopupModal') {
+      const rootModal = createWidgetNode('PopupModal', '');
+      return {
+        ...project,
+        rootWindowIds: [...project.rootWindowIds, rootModal.id],
+        nodes: {
+          ...project.nodes,
+          [rootModal.id]: rootModal,
+        },
+        selectedId: rootModal.id,
+      };
+    }
+    return project;
+  }
 
   const parent = project.nodes[parentId];
   if (!parent || !canAcceptChild(parent.type, widgetType)) return project;
@@ -151,6 +222,19 @@ export function addWidgetToProject(
     newWidget.children = [tab1.id, tab2.id];
     nextNodes[tab1.id] = tab1;
     nextNodes[tab2.id] = tab2;
+  }
+
+  // If inserting a MenuBar, seed a default File -> Save menu structure so it's immediately usable
+  if (widgetType === 'MenuBar') {
+    const fileMenu = createWidgetNode('Menu', newWidget.id, { label: 'File' });
+    const saveItem = createWidgetNode('MenuItem', fileMenu.id, {
+      label: 'Save',
+      props: { shortcut: 'Ctrl+S', selected: false, enabled: true },
+    });
+    fileMenu.children = [saveItem.id];
+    newWidget.children = [fileMenu.id];
+    nextNodes[fileMenu.id] = fileMenu;
+    nextNodes[saveItem.id] = saveItem;
   }
 
   const nextParentChildren = [...parent.children];
@@ -210,7 +294,7 @@ export function deleteNodeFromProject(project: ProjectState, nodeId: string): Pr
   let nextRootWindowIds = project.rootWindowIds;
   let fallbackSelectedId: string | null = project.selectedId;
 
-  if (target.type === 'Window') {
+  if (!isNestedWidgetNode(target)) {
     const idx = project.rootWindowIds.indexOf(nodeId);
     nextRootWindowIds = project.rootWindowIds.filter((id) => id !== nodeId);
     if (project.selectedId && toDelete.has(project.selectedId)) {
@@ -278,6 +362,8 @@ function cloneSubtree(
       ...original.props,
       color: original.props.color ? { ...original.props.color } : undefined,
       size: original.props.size ? { ...original.props.size } : undefined,
+      uv0: original.props.uv0 ? { ...original.props.uv0 } : undefined,
+      uv1: original.props.uv1 ? { ...original.props.uv1 } : undefined,
       items: original.props.items ? [...original.props.items] : undefined,
       plotValues: original.props.plotValues ? [...original.props.plotValues] : undefined,
       columns: original.props.columns ? [...original.props.columns] : undefined,
@@ -293,8 +379,8 @@ export function duplicateNodeInProject(project: ProjectState, nodeId: string): P
   if (!target) return project;
 
   const addedNodes: Record<string, SceneNode> = {};
-  if (target.type === 'Window') {
-    const clonedId = cloneSubtree(project.nodes, nodeId, null, addedNodes, true);
+  if (!isNestedWidgetNode(target)) {
+    const clonedId = cloneSubtree(project.nodes, nodeId, '', addedNodes, true);
     const idx = project.rootWindowIds.indexOf(nodeId);
     const nextRoots = [...project.rootWindowIds];
     nextRoots.splice(idx + 1, 0, clonedId);
@@ -340,10 +426,28 @@ export function moveNodeInProject(
   if (!canAcceptChild(targetParent.type, node.type)) return project;
   if (isDescendantOf(project.nodes, nodeId, targetParentId)) return project;
 
+  const nextNodes: Record<string, SceneNode> = { ...project.nodes };
+  let nextRootWindowIds = project.rootWindowIds;
+
+  if (node.parentId === '') {
+    nextRootWindowIds = project.rootWindowIds.filter((id) => id !== nodeId);
+    const newChildren = [...targetParent.children];
+    const idx =
+      targetIndex === undefined
+        ? newChildren.length
+        : Math.max(0, Math.min(newChildren.length, targetIndex));
+    newChildren.splice(idx, 0, nodeId);
+    nextNodes[targetParent.id] = { ...targetParent, children: newChildren };
+    nextNodes[nodeId] = { ...node, parentId: targetParent.id };
+    return {
+      ...project,
+      rootWindowIds: nextRootWindowIds,
+      nodes: nextNodes,
+    };
+  }
+
   const oldParent = project.nodes[node.parentId];
   if (!oldParent) return project;
-
-  const nextNodes: Record<string, SceneNode> = { ...project.nodes };
 
   if (oldParent.id === targetParent.id) {
     const filtered = oldParent.children.filter((id) => id !== nodeId);
@@ -369,6 +473,7 @@ export function moveNodeInProject(
 
   return {
     ...project,
+    rootWindowIds: nextRootWindowIds,
     nodes: nextNodes,
   };
 }
@@ -382,7 +487,7 @@ export function reorderSiblingNode(
   if (!node) return project;
   const delta = direction === 'up' ? -1 : 1;
 
-  if (node.type === 'Window') {
+  if (!isNestedWidgetNode(node)) {
     const idx = project.rootWindowIds.indexOf(nodeId);
     const targetIdx = idx + delta;
     if (idx < 0 || targetIdx < 0 || targetIdx >= project.rootWindowIds.length) return project;

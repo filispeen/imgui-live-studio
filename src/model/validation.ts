@@ -4,6 +4,7 @@ import {
   DEFAULT_VIEWPORT,
   DEFAULT_WINDOW_FLAGS,
   getDefaultWidgetProps,
+  isRootLevelType,
   PALETTE_CATALOG,
 } from './defaults';
 import {
@@ -234,6 +235,42 @@ function validateWidgetProps(
     if (typeof rawProps.tableResizable === 'boolean') out.tableResizable = rawProps.tableResizable;
     else errors.push({ path: `${path}.tableResizable`, message: 'Expected boolean.' });
   }
+  if ('shortcut' in rawProps && rawProps.shortcut !== undefined) {
+    if (typeof rawProps.shortcut === 'string') out.shortcut = rawProps.shortcut;
+    else errors.push({ path: `${path}.shortcut`, message: 'Expected string.' });
+  }
+  if ('selected' in rawProps && rawProps.selected !== undefined) {
+    if (typeof rawProps.selected === 'boolean') out.selected = rawProps.selected;
+    else errors.push({ path: `${path}.selected`, message: 'Expected boolean.' });
+  }
+  if ('enabled' in rawProps && rawProps.enabled !== undefined) {
+    if (typeof rawProps.enabled === 'boolean') out.enabled = rawProps.enabled;
+    else errors.push({ path: `${path}.enabled`, message: 'Expected boolean.' });
+  }
+  if ('openByDefault' in rawProps && rawProps.openByDefault !== undefined) {
+    if (typeof rawProps.openByDefault === 'boolean') out.openByDefault = rawProps.openByDefault;
+    else errors.push({ path: `${path}.openByDefault`, message: 'Expected boolean.' });
+  }
+  if ('textureId' in rawProps && rawProps.textureId !== undefined) {
+    if (typeof rawProps.textureId === 'string') out.textureId = rawProps.textureId;
+    else errors.push({ path: `${path}.textureId`, message: 'Expected string.' });
+  }
+  if ('width' in rawProps && rawProps.width !== undefined) {
+    out.width = validateNumberRange(rawProps.width, 1, 4096, `${path}.width`, errors);
+  }
+  if ('height' in rawProps && rawProps.height !== undefined) {
+    out.height = validateNumberRange(rawProps.height, 1, 4096, `${path}.height`, errors);
+  }
+  if ('uv0' in rawProps && rawProps.uv0 !== undefined) {
+    out.uv0 = validateVec2(rawProps.uv0, -10, 10, `${path}.uv0`, errors);
+  }
+  if ('uv1' in rawProps && rawProps.uv1 !== undefined) {
+    out.uv1 = validateVec2(rawProps.uv1, -10, 10, `${path}.uv1`, errors);
+  }
+  if ('code' in rawProps && rawProps.code !== undefined) {
+    if (typeof rawProps.code === 'string') out.code = rawProps.code;
+    else errors.push({ path: `${path}.code`, message: 'Expected string.' });
+  }
   if ('disabled' in rawProps && rawProps.disabled !== undefined) {
     if (typeof rawProps.disabled === 'boolean') out.disabled = rawProps.disabled;
     else errors.push({ path: `${path}.disabled`, message: 'Expected boolean.' });
@@ -339,6 +376,11 @@ export function validateProjectState(raw: unknown): ValidationResult {
     };
   }
 
+  const rootWindowIds: string[] = Array.isArray(raw.rootWindowIds)
+    ? raw.rootWindowIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  const rootIdSet = new Set<string>(rootWindowIds);
+
   const parsedNodes: Record<string, SceneNode> = {};
   for (const [key, rawNode] of Object.entries(raw.nodes)) {
     const nodePath = `nodes.${key}`;
@@ -383,14 +425,21 @@ export function validateProjectState(raw: unknown): ValidationResult {
       };
       parsedNodes[key] = winNode;
     } else {
-      if (typeof rawNode.parentId !== 'string' || rawNode.parentId.length === 0) {
+      const isRootPopup = nodeType === 'PopupModal' && rootIdSet.has(rawNode.id);
+      const rawParentId = rawNode.parentId;
+      let parentId: string;
+      if (isRootPopup && (rawParentId === undefined || rawParentId === null || rawParentId === '')) {
+        parentId = '';
+      } else if (typeof rawParentId === 'string' && rawParentId.length > 0) {
+        parentId = rawParentId;
+      } else {
         errors.push({ path: `${nodePath}.parentId`, message: 'Widget node must specify a valid parentId.' });
         continue;
       }
       const widgetNode: ImGuiWidgetNode = {
         id: rawNode.id,
         type: nodeType as WidgetType,
-        parentId: rawNode.parentId,
+        parentId,
         label: rawNode.label,
         visible,
         cppVarName,
@@ -402,10 +451,6 @@ export function validateProjectState(raw: unknown): ValidationResult {
   }
 
   // Validate rootWindowIds, references, parent-child admissibility, and cycle absence
-  const rootWindowIds: string[] = Array.isArray(raw.rootWindowIds)
-    ? raw.rootWindowIds.filter((id): id is string => typeof id === 'string')
-    : [];
-
   const visited = new Set<string>();
   const visiting = new Set<string>();
 
@@ -423,8 +468,18 @@ export function validateProjectState(raw: unknown): ValidationResult {
       errors.push({ path: `nodes.${nodeId}`, message: `Referenced node "${nodeId}" does not exist.` });
       return;
     }
-    if (expectedParentId === null && node.type !== 'Window') {
-      errors.push({ path: `rootWindowIds`, message: `Root node "${nodeId}" must have type "Window".` });
+    if (expectedParentId === null) {
+      if (!isRootLevelType(node.type)) {
+        errors.push({
+          path: `rootWindowIds`,
+          message: `Root node "${nodeId}" must have type "Window" or "PopupModal".`,
+        });
+      } else if (node.type === 'PopupModal' && node.parentId !== '') {
+        errors.push({
+          path: `nodes.${nodeId}.parentId`,
+          message: `Root-level PopupModal "${nodeId}" must have an empty parentId.`,
+        });
+      }
     }
     if (expectedParentId !== null) {
       const parent = parsedNodes[expectedParentId];
