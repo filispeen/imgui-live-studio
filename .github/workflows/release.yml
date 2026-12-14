@@ -80,10 +80,10 @@ jobs:
             platform: linux
             rust_targets: ''
             tauri_args: ''
-          - os: macos-latest
-            platform: macos
-            rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-            tauri_args: '--target universal-apple-darwin'
+          #- os: macos-latest
+          #  platform: macos
+          #  rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+          #  tauri_args: '--target universal-apple-darwin'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
