@@ -3,23 +3,25 @@
 > [!NOTE]
 > The codebase was written entirely by AI, while I designed the architecture and interface. If you run into bugs or notice anything that needs fixing, please open an issue so I can look into it and resolve it.
 
-Client-side web editor for designing Dear ImGui interfaces, customizing `ImGuiStyle`, and generating C++17 code in real time. The application runs in the browser on React, TypeScript, and Vite and targets desktop viewports at least 1024 px wide.
+Client-side web editor for designing Dear ImGui interfaces, importing existing Dear ImGui C++ code, customizing `ImGuiStyle`, and generating C++17, Rust (`imgui-rs`), and Python (`imgui-bundle`) code in real time. The application runs in the browser on React, TypeScript, and Vite and supports viewports down to 768 px wide via collapsible sidebars.
 
 ![ImGui Live Studio main interface in Edit mode showing the Engine Diagnostics and Quick Inspector windows alongside the bottom C++17 Output panel](docs/screenshots/studio-edit-mode.png)
 
 ## Core features
 
-The editor supports 29 Dear ImGui elements organized in the left `Widget Palette` with search and category filters:
+The editor supports 35 Dear ImGui elements organized in the left `Widget Palette` with search and category filters:
 
-- Containers (8): `Window`, `CollapsingHeader`, `TreeNode`, `Child`, `Group`, `TabBar`, `TabItem`, `Table`.
-- Widgets (17): `Text`, `TextColored`, `TextWrapped`, `BulletText`, `Button`, `Checkbox`, `RadioButton`, `SliderFloat`, `SliderInt`, `DragFloat`, `InputText`, `InputTextMultiline`, `Combo`, `ColorEdit4`, `ProgressBar`, `PlotLines`, `Selectable`.
+- Containers (11): `Window`, `CollapsingHeader`, `TreeNode`, `Child`, `Group`, `TabBar`, `TabItem`, `Table`, `MenuBar`, `Menu`, `PopupModal`.
+- Widgets (20): `Text`, `TextColored`, `TextWrapped`, `BulletText`, `Button`, `Checkbox`, `RadioButton`, `SliderFloat`, `SliderInt`, `DragFloat`, `InputText`, `InputTextMultiline`, `Combo`, `ColorEdit4`, `ProgressBar`, `PlotLines`, `Selectable`, `MenuItem`, `Image`, `CustomCode`.
 - Layout primitives (4): `SameLine`, `Separator`, `Spacing`, `Dummy`.
 
-The canvas switches between two modes from the top toolbar. In `Edit` mode you select nodes on the canvas or in the `Hierarchy` tree, drag windows by their title bar, resize from the bottom-right corner grip, toggle the background grid (`Grid`) and 8 px snapping (`Snap 8px`), and recenter windows with `Fit Windows`. In `Interact` mode controls respond to clicks, slider drags, tab switches, and text entry inside a separate runtime state that resets via `Reset State` without modifying project defaults.
+The canvas switches between two modes from the top toolbar. In `Edit` mode you select nodes on the canvas or in the `Hierarchy` tree, drag windows by their title bar, resize from the bottom-right corner grip, toggle the background grid (`Grid`) and 8 px snapping (`Snap 8px`), and recenter windows with `Fit Windows`. Both the left (`Hierarchy` / `Widget Palette`) and right (`Properties` / `Style`) sidebars can be collapsed from the top toolbar for comfortable editing on narrower viewports (`768px–1024px`). In `Interact` mode controls respond to clicks, slider drags, tab switches, menu dropdowns, modal dialogs, and text entry inside a separate runtime state that resets via `Reset State` without modifying project defaults.
 
 The `Style` tab in the right inspector includes 5 `ImGuiStyle` presets (`Dark`, `Light`, `Classic`, `Midnight`, `Nordic`), sliders for padding, rounding, border size, font size, and global alpha, plus search and RGBA editing for all 44 `ImGuiCol_*` color slots. The Studio shell has its own dark/light theme toggle that stays isolated from ImGui canvas colors.
 
-The bottom `C++17 Output` drawer updates after every change. Checkboxes for `State`, `Style`, `Full Style`, and `RenderUI` toggle which sections appear in the output (`struct AppState`, `ApplyCustomStyle()` with either all fields or only differences from the base preset, and `RenderUI(AppState& state)`). Generated code can be copied to the clipboard or downloaded as a `.cpp` file.
+The `Import C++` dialog in the top toolbar parses existing Dear ImGui C++ source pasted directly or loaded from `.cpp`, `.h`, or `.hpp` files (up to `512 KB`) into a live `ProjectState`. It provides a debounced live preview of detected windows, widgets, style overrides, and line-numbered warnings, supports `Replace` and `Append` import modes with optional `ImGuiStyle` application, integrates with `Undo`/`Redo`, and preserves unrecognized statements inside containers as `CustomCode` nodes so no code is silently dropped.
+
+The bottom `Code Output` drawer updates after every change and lets you switch between `C++17` (Dear ImGui, `.cpp`), `Rust` (`imgui-rs`, `.rs`), and `Python` (`imgui-bundle`, `.py`). Checkboxes for `State`, `Style`, `Full Style`, and `RenderUI` toggle which sections appear in the output (`AppState`, `ApplyCustomStyle` with either all fields or only differences from the base preset, and `RenderUI`). Generated code can be copied to the clipboard or saved to disk.
 
 The current project autosaves to browser `localStorage` with a 400 ms debounce and validates against the schema on load. The `JSON` dialog exports the project as a `.json` file or imports saved JSON after validation. The `Templates` dialog provides 4 starter workspaces: `Debug & Telemetry Overlay`, `Game Settings Panel`, `Scene Inspector`, and `Style Showcase`.
 
@@ -57,6 +59,7 @@ Available verification, build, and screenshot scripts from `package.json`:
 ```bash
 npm run lint
 npm run test -- --run
+npm run verify:cpp
 npm run build
 npm run preview
 npm run screenshots
@@ -65,13 +68,13 @@ npm run tauri:build
 npm run clean
 ```
 
-`npm run lint` runs `tsc --noEmit`. `npm run test` executes the test suite under `src/` via `tsx scripts/run-tests.ts`. `npm run build` outputs static assets to `dist/` and reads the `VITE_BASE_PATH` environment variable (defaulting to `./`).
+`npm run lint` runs `tsc --noEmit`. `npm run test` executes the unit test suite under `src/` via `tsx scripts/run-tests.ts`. `npm run verify:cpp` runs `scripts/verify-cpp-compile.mjs`, generating C++17 translation units for all 4 starter templates plus a combined 35-element showcase project (with full style output) and compiling them with `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror` against Dear ImGui headers (`IMGUI_DIR`, pinned to `ocornut/imgui` `v1.91.9` in CI; pass `--generate-only` to generate without a C++ compiler). `npm run build` outputs static assets to `dist/` and reads the `VITE_BASE_PATH` environment variable (defaulting to `./`).
 
 `npm run screenshots` runs `scripts/capture-screenshots.mjs`, which starts a local `vite preview` server on port 4173, opens the built site from `dist/` in Chromium at 1440x900 (`deviceScaleFactor: 2`), saves three PNG files to `docs/screenshots/`, and stops the preview server on exit. Pass `--url` or set `SCREENSHOT_URL` to capture against an existing server instead.
 
 ## Desktop app and local MCP
 
-The repository includes a Tauri v2 desktop wrapper under `src-tauri/` alongside the static web build. Running the app in Tauri adds native file dialogs for opening `.json` projects and saving `.json`, `.cpp`, `.h`, and `.hpp` files, while keeping the browser build compatible with GitHub Pages.
+The repository includes a Tauri v2 desktop wrapper under `src-tauri/` alongside the static web build. Running the app in Tauri adds native file dialogs for opening `.json` projects and `.cpp`/`.h`/`.hpp` C++ sources (`open_json_file`, `open_cpp_file`) and saving `.cpp`, `.h`, `.hpp`, `.rs`, `.py`, and `.json` files (`save_text_file`), while keeping the browser build compatible with GitHub Pages with full web fallbacks.
 
 Running the desktop client locally requires the Rust stable toolchain and platform WebView dependencies (on Ubuntu/Debian: `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, and `pkg-config`). Start development mode or build native installers with:
 
@@ -85,7 +88,7 @@ When the desktop window starts, the Rust backend launches an embedded Streamable
 - MCP endpoint: `http://127.0.0.1:4317/mcp`
 - Health check endpoint: `http://127.0.0.1:4317/health`
 
-Set the `IMGUI_STUDIO_MCP_PORT` environment variable before launching the app to use a different local port. If the configured port is already occupied, the desktop app still opens and displays the port conflict on the toolbar MCP indicator. Clicking the toolbar badge (`MCP :4317`) copies the MCP endpoint URL to the clipboard. Incoming requests with external `Origin` headers are rejected with `403 Forbidden`, and optional disk writes validate file extensions (`.cpp`, `.h`, `.hpp`, `.json`) and reject parent directory traversal.
+Set the `IMGUI_STUDIO_MCP_PORT` environment variable before launching the app to use a different local port. If the configured port is already occupied, the desktop app still opens and displays the port conflict on the toolbar MCP indicator. Clicking the toolbar badge (`MCP :4317`) copies the MCP endpoint URL to the clipboard. Incoming requests with external `Origin` headers are rejected with `403 Forbidden`, and disk reads/writes validate allowlisted extensions (`.cpp`, `.h`, `.hpp`, `.rs`, `.py`, `.json`), enforce size limits (`512 KB` for C++ imports, `10 MB` for JSON), and reject parent directory traversal (`..`).
 
 ### Manual MCP setup
 
@@ -110,15 +113,17 @@ Add the local Streamable HTTP server entry to your MCP client configuration (mer
 
 Clients that expect `"transport": "http"` or only a `"url"` field should keep the same endpoint value (`http://127.0.0.1:4317/mcp`).
 
-Available MCP tools exposed by the embedded server:
+Available MCP tools exposed by the embedded server (9 tools):
 
-- `imgui_list_capabilities`: returns all 29 widget/container/layout types, parent-child nesting rules, 5 `ImGuiStyle` presets, 44 `ImGuiCol_*` color slots, and 4 starter templates.
+- `imgui_list_capabilities`: returns all 35 widget/container/layout types, parent-child nesting rules, 5 `ImGuiStyle` presets, 44 `ImGuiCol_*` color slots, 4 starter templates, and `exportTargets` (`cpp`, `rust`, `python`).
 - `imgui_get_state`: returns the current `ProjectState` and a window summary from the open canvas.
-- `imgui_create_project`: creates a blank single-window project or loads one of the 4 starter templates by id or name.
-- `imgui_mutate_tree`: adds, updates, moves, reorders, duplicates, deletes, or selects nodes directly through the TypeScript project reducer.
-- `imgui_set_style`: switches `ImGuiStyle` presets, updates geometry fields (`WindowRounding`, `FramePadding`, `Alpha`, and others), and sets `ImGuiCol_*` RGBA colors.
-- `imgui_export_cpp`: generates C++17 code with section toggles (`headers`, `state`, `style`, `fullStyle`, `renderUi`) and optional validated export to a `.cpp`, `.h`, or `.hpp` file via `savePath`.
-- `imgui_load_json`: validates a schema v1 project JSON string or object and loads it onto the live canvas.
+- `imgui_create_project`: creates a blank single-window project or loads one of the 4 starter templates by `template` (id or name) with optional `name` override.
+- `imgui_mutate_tree`: adds, updates, moves, reorders, duplicates, deletes, or selects nodes (single mutation or sequential `operations` batch) directly through the TypeScript project reducer across all 35 node types.
+- `imgui_set_style`: switches `ImGuiStyle` `preset` (`Dark`, `Light`, `Classic`, `Midnight`, `Nordic`), updates geometry `fields` (`WindowRounding`, `FramePadding`, `Alpha`, etc.), and sets `colors` (`ImGuiCol_*` RGBA values).
+- `imgui_export_code`: generates code for `language` (`"cpp"`, `"rust"`, or `"python"`, default `"cpp"`) with section toggles (`headers`, `state`, `style`, `fullStyle`, `renderUi`) and optional validated `savePath` (`.cpp`/`.h`/`.hpp` for `cpp`, `.rs` for `rust`, `.py` for `python`).
+- `imgui_export_cpp`: backward-compatible alias for `imgui_export_code` with `language: "cpp"` and the same section toggles and optional `.cpp`/`.h`/`.hpp` `savePath`.
+- `imgui_import_cpp`: parses Dear ImGui C++ code into the live canvas from either inline `code` or a validated local `.cpp`/`.h`/`.hpp` `filePath` (up to `512 KB`, mutually exclusive), supporting `mode` (`"replace"` or `"append"`, default `"replace"`) and `applyStyle` (default `true` for `"replace"`, `false` for `"append"`), and returning `summary`, `stats`, and line-numbered `warnings`.
+- `imgui_load_json`: validates a schema v1 project `json` string or object and loads it onto the live canvas.
 
 ### Copy-and-paste setup prompt for AI agents
 
@@ -138,10 +143,10 @@ Configure the local ImGui Live Studio MCP server for this environment by followi
 
 The repository contains two workflows in `.github/workflows/`:
 
-- `ci.yml` runs on `push` to `main` and on every `pull_request` with PR-level concurrency cancellation. Two parallel jobs run on `ubuntu-latest`: `web-verify` (Node 22 with npm cache, `tsc --noEmit`, the unit test suite via `npm run test`, and `npm run build`) and `rust-verify` (Rust stable with `rustfmt` and `clippy`, Linux Tauri v2 packages, `Swatinem/rust-cache@v2` for `src-tauri -> target`, formatting check with `cargo fmt`, strict lints with `cargo clippy` treating warnings as errors, and `cargo test`).
+- `ci.yml` runs on `push` to `main` and on every `pull_request` with PR-level concurrency cancellation. Three parallel jobs run on `ubuntu-latest`: `web-verify` (Node 22 with npm cache, `tsc --noEmit`, unit tests via `npm run test`, and `npm run build`), `rust-verify` (Rust stable with `rustfmt` and `clippy`, Linux Tauri v2 packages, `Swatinem/rust-cache@v2` for `src-tauri -> target`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`), and `cpp-verify` (checks out pinned `ocornut/imgui` tag `v1.91.9` and runs `npm run verify:cpp` to compile all 4 presets and the 35-element showcase with `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 - `release.yml` triggers on git tags matching `v[0-9]*.[0-9]*.[0-9]*` (such as `v1.0.0` or `v1.2.0-rc.1`). Tags containing a hyphen are automatically marked as prereleases.
 
-In `release.yml`, `verify-and-build-web` runs typechecking, unit tests, a GitHub Pages production build with `VITE_BASE_PATH="/<repo>/"`, uploads the Pages artifact, and archives `dist/` into `imgui-live-studio-web-<tag>.tar.gz`. When that job passes, `deploy-pages` publishes the static site to GitHub Pages and `build-desktop` builds native installers in parallel on `windows-latest` and `ubuntu-latest` (`.exe`, `.msi`, `.deb`, `.AppImage`) using npm and Rust caching. Once both `verify-and-build-web` and `build-desktop` succeed, `github-release` creates a GitHub Release with generated release notes, the web archive, and all desktop installers attached.
+In `release.yml`, `verify-and-build-web` runs typechecking, unit tests, a GitHub Pages production build with `VITE_BASE_PATH="/<repo>/"`, uploads the Pages artifact, and archives `dist/` into `imgui-live-studio-web-<tag>.tar.gz`. When that job passes, `deploy-pages` publishes the static site to GitHub Pages and `build-desktop` builds native installers in parallel on `windows-latest` (`.exe`, `.msi`), `ubuntu-latest` (`.deb`, `.AppImage`), and `macos-latest` (Universal `.dmg` targeting `aarch64-apple-darwin` + `x86_64-apple-darwin`) using npm and Rust caching. Once both `verify-and-build-web` and `build-desktop` succeed, `github-release` creates a GitHub Release with generated release notes, the web archive, and all desktop installers attached.
 
 To publish a release:
 
@@ -149,3 +154,7 @@ To publish a release:
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

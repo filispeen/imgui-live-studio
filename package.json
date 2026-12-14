@@ -10,6 +10,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test": "tsx scripts/run-tests.ts",
+    "verify:cpp": "tsx scripts/verify-cpp-compile.mjs",
     "screenshots": "node scripts/capture-screenshots.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

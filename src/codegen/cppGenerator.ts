@@ -247,14 +247,15 @@ function generateStyleBlock(style: ImGuiStyleConfig, includeAll: boolean): strin
   lines.push('    ImGuiStyle& style = ImGui::GetStyle();');
   lines.push('');
 
+  const fieldLines: string[] = [];
   const emitFloat = (field: string, cur: number, base: number) => {
     if (includeAll || Math.abs(cur - base) > 0.001) {
-      lines.push(`    style.${field} = ${formatFloat(cur)};`);
+      fieldLines.push(`    style.${field} = ${formatFloat(cur)};`);
     }
   };
   const emitVec2 = (field: string, cur: { x: number; y: number }, base: { x: number; y: number }) => {
     if (includeAll || Math.abs(cur.x - base.x) > 0.001 || Math.abs(cur.y - base.y) > 0.001) {
-      lines.push(`    style.${field} = ${formatImVec2(cur.x, cur.y)};`);
+      fieldLines.push(`    style.${field} = ${formatImVec2(cur.x, cur.y)};`);
     }
   };
 
@@ -290,9 +291,15 @@ function generateStyleBlock(style: ImGuiStyleConfig, includeAll: boolean): strin
     }
   }
 
+  if (fieldLines.length > 0) {
+    lines.push(...fieldLines);
+  }
   if (colorLines.length > 0) {
     lines.push('');
     lines.push(...colorLines);
+  }
+  if (fieldLines.length === 0 && colorLines.length === 0) {
+    lines.push('    (void)style;');
   }
 
   lines.push('}');

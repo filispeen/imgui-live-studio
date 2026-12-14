@@ -94,3 +94,33 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  cpp-verify:
+    name: C++17 Compile Check against Dear ImGui
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned Dear ImGui headers (v1.91.9)
+        uses: actions/checkout@v4
+        with:
+          repository: ocornut/imgui
+          ref: v1.91.9
+          path: .imgui-cache
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify C++17 compilation of presets and all 35 elements
+        env:
+          IMGUI_DIR: .imgui-cache
+        run: npm run verify:cpp
