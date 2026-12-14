@@ -1,16 +1,20 @@
 import React from 'react';
 import {
   Code2,
+  FileCode2,
   FileJson,
   LayoutTemplate,
   Moon,
   MousePointer2,
+  PanelLeft,
+  PanelRight,
   Play,
   Redo2,
   RotateCcw,
   Sun,
   Undo2,
 } from 'lucide-react';
+import { type ExportLanguage, getExportLanguageMeta } from '../codegen';
 import type { McpServerStatus } from '../mcp/bridgeClient';
 import type { CanvasMode } from '../model/types';
 import type { StudioTheme } from '../storage/persistence';
@@ -23,17 +27,23 @@ export interface TopToolbarProps {
   undoCount: number;
   redoCount: number;
   studioTheme: StudioTheme;
+  exportLanguage: ExportLanguage;
+  leftSidebarOpen: boolean;
+  rightSidebarOpen: boolean;
   mcpStatus?: McpServerStatus | null;
   onCopyMcpUrl?: () => void;
   onProjectNameChange: (name: string) => void;
   onModeChange: (mode: CanvasMode) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onToggleLeftSidebar: () => void;
+  onToggleRightSidebar: () => void;
+  onOpenImportCpp: () => void;
   onOpenTemplates: () => void;
   onOpenJsonDialog: () => void;
   onOpenResetDialog: () => void;
   onToggleStudioTheme: () => void;
-  onExportCpp: () => void;
+  onExportCode: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -44,48 +54,76 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   undoCount,
   redoCount,
   studioTheme,
+  exportLanguage,
+  leftSidebarOpen,
+  rightSidebarOpen,
   mcpStatus = null,
   onCopyMcpUrl,
   onProjectNameChange,
   onModeChange,
   onUndo,
   onRedo,
+  onToggleLeftSidebar,
+  onToggleRightSidebar,
+  onOpenImportCpp,
   onOpenTemplates,
   onOpenJsonDialog,
   onOpenResetDialog,
   onToggleStudioTheme,
-  onExportCpp,
+  onExportCode,
 }) => {
+  const langMeta = getExportLanguageMeta(exportLanguage);
+
   return (
     <header
-      className="flex items-center justify-between gap-4 px-4 border-b shrink-0"
+      className="flex items-center justify-between gap-2 lg:gap-4 px-2.5 lg:px-4 border-b shrink-0 min-w-0"
       style={{
         height: 'var(--toolbar-height)',
         backgroundColor: 'var(--studio-surface-1)',
         borderColor: 'var(--studio-border-subtle)',
       }}
     >
-      {/* Left: Brand wordmark + editable project title */}
-      <div className="flex items-center gap-3 min-w-0">
+      {/* Left: Sidebar toggle + Brand wordmark + editable project title */}
+      <div className="flex items-center gap-1.5 lg:gap-2.5 min-w-0">
+        <button
+          type="button"
+          onClick={onToggleLeftSidebar}
+          aria-pressed={leftSidebarOpen}
+          aria-label={leftSidebarOpen ? 'Collapse left sidebar' : 'Expand left sidebar'}
+          title={leftSidebarOpen ? 'Collapse Hierarchy & Palette' : 'Expand Hierarchy & Palette'}
+          className={`studio-ghost-btn w-7 h-7 flex items-center justify-center shrink-0 ${
+            leftSidebarOpen ? 'studio-ghost-btn-active' : ''
+          }`}
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
+
         <span
-          className="text-sm font-bold tracking-tight whitespace-nowrap shrink-0"
+          className="text-xs lg:text-sm font-bold tracking-tight whitespace-nowrap shrink-0"
           style={{ color: 'var(--studio-text-primary)' }}
         >
-          ImGui Live Studio
+          <span className="hidden lg:inline">ImGui Live Studio</span>
+          <span className="lg:hidden">ImGui</span>
         </span>
-        <span aria-hidden="true" style={{ color: 'var(--studio-border-strong)' }}>/</span>
+        <span
+          aria-hidden="true"
+          className="hidden lg:inline shrink-0"
+          style={{ color: 'var(--studio-border-strong)' }}
+        >
+          /
+        </span>
         <input
           type="text"
           aria-label="Project name"
           value={projectName}
           onChange={(e) => onProjectNameChange(e.target.value)}
-          className="studio-input w-48 truncate font-medium"
+          className="studio-input w-24 md:w-28 lg:w-40 xl:w-48 truncate font-medium min-w-0"
           placeholder="Untitled Project"
         />
       </div>
 
       {/* Center: Edit / Interact Mode Switch + Undo / Redo */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-1.5 lg:gap-3 shrink-0">
         <div
           role="group"
           aria-label="Canvas mode"
@@ -99,7 +137,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             aria-pressed={mode === 'edit'}
             onClick={() => onModeChange('edit')}
-            className="flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="flex items-center gap-1 lg:gap-1.5 px-2 lg:px-2.5 h-7 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             style={{
               backgroundColor: mode === 'edit' ? 'var(--studio-accent-subtle)' : 'transparent',
               color: mode === 'edit' ? 'var(--studio-text-primary)' : 'var(--studio-text-secondary)',
@@ -112,7 +150,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             aria-pressed={mode === 'interact'}
             onClick={() => onModeChange('interact')}
-            className="flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="flex items-center gap-1 lg:gap-1.5 px-2 lg:px-2.5 h-7 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             style={{
               backgroundColor: mode === 'interact' ? 'var(--studio-accent-subtle)' : 'transparent',
               color: mode === 'interact' ? 'var(--studio-text-primary)' : 'var(--studio-text-secondary)',
@@ -123,7 +161,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1" role="group" aria-label="History controls">
+        <div className="flex items-center gap-0.5 lg:gap-1" role="group" aria-label="History controls">
           <button
             type="button"
             onClick={onUndo}
@@ -147,8 +185,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
       </div>
 
-      {/* Right: Secondary utilities + single Primary CTA */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: Secondary utilities + single Primary CTA + Right sidebar toggle */}
+      <div className="flex items-center gap-1 lg:gap-2 shrink-0">
         {mcpStatus && (
           <button
             type="button"
@@ -163,7 +201,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 ? `Click to copy ${mcpStatus.url}`
                 : mcpStatus.error ?? `Port ${mcpStatus.port} conflict. Set IMGUI_STUDIO_MCP_PORT.`
             }
-            className="studio-secondary-btn h-8 px-2.5 text-xs font-mono-tabular flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="studio-secondary-btn h-8 px-2 text-xs font-mono-tabular hidden lg:flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <span
               aria-hidden="true"
@@ -180,20 +218,35 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         <button
           type="button"
+          onClick={onOpenImportCpp}
+          aria-label="Import C++"
+          title="Import Dear ImGui C++ code"
+          className="studio-secondary-btn h-8 px-2 lg:px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <FileCode2 className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Import C++</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenTemplates}
-          className="studio-secondary-btn h-8 px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          aria-label="Templates"
+          title="Project Templates"
+          className="studio-secondary-btn h-8 px-2 xl:px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <LayoutTemplate className="w-3.5 h-3.5" />
-          <span>Templates</span>
+          <span className="hidden xl:inline">Templates</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenJsonDialog}
-          className="studio-secondary-btn h-8 px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          aria-label="JSON"
+          title="Import / Export Project JSON"
+          className="studio-secondary-btn h-8 px-2 xl:px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <FileJson className="w-3.5 h-3.5" />
-          <span>JSON</span>
+          <span className="hidden xl:inline">JSON</span>
         </button>
 
         <button
@@ -201,7 +254,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           onClick={onOpenResetDialog}
           aria-label="Reset project"
           title="Reset project"
-          className="studio-ghost-btn w-8 h-8 flex items-center justify-center shrink-0"
+          className="studio-ghost-btn w-7 h-7 lg:w-8 lg:h-8 flex items-center justify-center shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
@@ -211,18 +264,33 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           onClick={onToggleStudioTheme}
           aria-label={studioTheme === 'dark' ? 'Switch Studio to Light theme' : 'Switch Studio to Dark theme'}
           title={studioTheme === 'dark' ? 'Switch Studio UI to Light theme' : 'Switch Studio UI to Dark theme'}
-          className="studio-ghost-btn w-8 h-8 flex items-center justify-center shrink-0"
+          className="studio-ghost-btn w-7 h-7 lg:w-8 lg:h-8 flex items-center justify-center shrink-0"
         >
           {studioTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
 
         <button
           type="button"
-          onClick={onExportCpp}
-          className="studio-primary-btn h-8 px-3.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          onClick={onExportCode}
+          title={`Export ${langMeta.label} (.${langMeta.extension})`}
+          className="studio-primary-btn h-8 px-2.5 lg:px-3.5 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Code2 className="w-3.5 h-3.5" />
-          <span>Export C++</span>
+          <span className="hidden lg:inline">Export {langMeta.shortLabel}</span>
+          <span className="lg:hidden">Export</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRightSidebar}
+          aria-pressed={rightSidebarOpen}
+          aria-label={rightSidebarOpen ? 'Collapse right inspector' : 'Expand right inspector'}
+          title={rightSidebarOpen ? 'Collapse Inspector & Style' : 'Expand Inspector & Style'}
+          className={`studio-ghost-btn w-7 h-7 flex items-center justify-center shrink-0 ${
+            rightSidebarOpen ? 'studio-ghost-btn-active' : ''
+          }`}
+        >
+          <PanelRight className="w-4 h-4" />
         </button>
       </div>
     </header>

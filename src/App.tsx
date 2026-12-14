@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import {
-  type CppGeneratorOptions,
-  DEFAULT_CPP_OPTIONS,
-  generateCppCode,
-} from './codegen/cppGenerator';
+  type CodeGeneratorOptions,
+  DEFAULT_CODE_OPTIONS,
+  type ExportLanguage,
+  generateCode,
+  getExportLanguageMeta,
+} from './codegen';
 import { CodeDrawer } from './components/CodeDrawer';
 import {
+  ImportCppDialog,
   JsonProjectDialog,
   ResetConfirmDialog,
   TemplatesDialog,
@@ -31,7 +34,7 @@ import {
   type McpServerStatus,
   subscribeToMcpBridge,
 } from './mcp/bridgeClient';
-import { isTauriRuntime, saveCppFile, saveJsonFile } from './platform/runtime';
+import { isTauriRuntime, saveCodeFile, saveJsonFile } from './platform/runtime';
 import { createHistoryState, historyReducer } from './store/projectStore';
 import { buildDebugTelemetryTemplate, type ProjectTemplate } from './templates/presets';
 
@@ -68,7 +71,15 @@ export default function App() {
   const [studioTheme, setStudioTheme] = useState<StudioTheme>(() => loadSavedStudioTheme());
   const [runtime, setRuntime] = useState<ImGuiRuntimeState>(() => createEmptyRuntimeState());
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(true);
-  const [cppOptions, setCppOptions] = useState<CppGeneratorOptions>(DEFAULT_CPP_OPTIONS);
+  const [exportLanguage, setExportLanguage] = useState<ExportLanguage>('cpp');
+  const [codeOptions, setCodeOptions] = useState<CodeGeneratorOptions>(DEFAULT_CODE_OPTIONS);
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1120 : true,
+  );
+  const [importCppOpen, setImportCppOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -184,6 +195,26 @@ export default function App() {
     };
   }, [project, showToast]);
 
+  // Auto-collapse/expand sidebars cleanly when crossing the 1024px desktop threshold
+  useEffect(() => {
+    let prevWidth = window.innerWidth;
+    const handleResize = () => {
+      const nextWidth = window.innerWidth;
+      if (prevWidth >= 1024 && nextWidth < 1024) {
+        setLeftSidebarOpen(false);
+        setRightSidebarOpen(false);
+      } else if (prevWidth < 1024 && nextWidth >= 1024) {
+        setLeftSidebarOpen(true);
+        setRightSidebarOpen(nextWidth >= 1120);
+      }
+      prevWidth = nextWidth;
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
+
   // Global keyboard shortcuts with clean teardown
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -195,7 +226,7 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (templatesOpen || jsonDialogOpen || resetDialogOpen) return;
+      if (importCppOpen || templatesOpen || jsonDialogOpen || resetDialogOpen) return;
 
       const isMod = e.metaKey || e.ctrlKey;
 
@@ -243,25 +274,40 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [jsonDialogOpen, project.selectedId, project.viewport.mode, resetDialogOpen, templatesOpen]);
+  }, [
+    importCppOpen,
+    jsonDialogOpen,
+    project.selectedId,
+    project.viewport.mode,
+    resetDialogOpen,
+    templatesOpen,
+  ]);
 
-  const generatedCpp = useMemo(
-    () => generateCppCode(project, cppOptions),
-    [project, cppOptions],
+  const generatedCode = useMemo(
+    () => generateCode(project, exportLanguage, codeOptions),
+    [project, exportLanguage, codeOptions],
   );
 
-  const handleDownloadCpp = useCallback(async () => {
-    const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_ui';
-    const outcome = await saveCppFile(`${safeName}.cpp`, generatedCpp);
+  const handleDownloadCode = useCallback(async () => {
+    const langMeta = getExportLanguageMeta(exportLanguage);
+    const safeName =
+      project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_ui';
+    const outcome = await saveCodeFile(
+      exportLanguage,
+      `${safeName}.${langMeta.extension}`,
+      generatedCode,
+    );
     if (outcome.status === 'saved') {
       showToast(
-        outcome.native ? `Saved C++ file to ${outcome.target}` : `Downloaded ${outcome.target}`,
+        outcome.native
+          ? `Saved ${langMeta.shortLabel} file to ${outcome.target}`
+          : `Downloaded ${outcome.target}`,
         'success',
       );
     } else if (outcome.status === 'error') {
       showToast(outcome.message, 'warning');
     }
-  }, [generatedCpp, project.name, showToast]);
+  }, [exportLanguage, generatedCode, project.name, showToast]);
 
   const handleDownloadJson = useCallback(async () => {
     const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_project';
@@ -301,14 +347,14 @@ export default function App() {
 
   const handleExportPrimaryCta = useCallback(() => {
     setCodeDrawerOpen(true);
-    void handleDownloadCpp();
-  }, [handleDownloadCpp]);
+    void handleDownloadCode();
+  }, [handleDownloadCode]);
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden relative">
-      {/* Narrow viewport guard (< 1024px) */}
+      {/* Narrow viewport guard (< 768px) */}
       <div
-        className="hidden max-[1023px]:flex fixed inset-0 z-50 items-center justify-center p-6 text-center"
+        className="hidden max-[767px]:flex fixed inset-0 z-50 items-center justify-center p-6 text-center"
         style={{ backgroundColor: 'var(--studio-bg-canvas)' }}
       >
         <div
@@ -321,11 +367,11 @@ export default function App() {
           <div className="flex items-center justify-center gap-2" style={{ color: 'var(--studio-warning-fg)' }}>
             <AlertTriangle className="w-5 h-5" />
             <h1 className="text-base font-semibold" style={{ color: 'var(--studio-text-primary)' }}>
-              Desktop Viewport Required
+              Wider Viewport Required
             </h1>
           </div>
           <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-text-secondary)' }}>
-            ImGui Live Studio is a multi-pane IDE designed for desktop screens of at least 1024px wide (1280×720 or higher recommended). Please widen your browser window.
+            ImGui Live Studio is a visual IDE designed for viewports of at least 768px wide. Collapse the sidebars for comfortable editing on 768px–1024px screens.
           </p>
         </div>
       </div>
@@ -339,33 +385,41 @@ export default function App() {
         undoCount={history.past.length}
         redoCount={history.future.length}
         studioTheme={studioTheme}
+        exportLanguage={exportLanguage}
+        leftSidebarOpen={leftSidebarOpen}
+        rightSidebarOpen={rightSidebarOpen}
         mcpStatus={mcpStatus}
         onCopyMcpUrl={handleCopyMcpUrl}
         onProjectNameChange={(name) => dispatch({ type: 'SET_PROJECT_NAME', name })}
         onModeChange={(mode) => dispatch({ type: 'UPDATE_VIEWPORT', patch: { mode } })}
         onUndo={() => dispatch({ type: 'UNDO' })}
         onRedo={() => dispatch({ type: 'REDO' })}
+        onToggleLeftSidebar={() => setLeftSidebarOpen((prev) => !prev)}
+        onToggleRightSidebar={() => setRightSidebarOpen((prev) => !prev)}
+        onOpenImportCpp={() => setImportCppOpen(true)}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onOpenJsonDialog={() => setJsonDialogOpen(true)}
         onOpenResetDialog={() => setResetDialogOpen(true)}
         onToggleStudioTheme={() => setStudioTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        onExportCpp={handleExportPrimaryCta}
+        onExportCode={handleExportPrimaryCta}
       />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <LeftSidebar
-          project={project}
-          onSelect={(nodeId) => dispatch({ type: 'SELECT_NODE', nodeId })}
-          onAddNode={(nodeType, targetParentId) =>
-            dispatch({ type: 'ADD_NODE', nodeType, targetParentId })
-          }
-          onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
-          onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
-          onReorderNode={(nodeId, direction) => dispatch({ type: 'REORDER_NODE', nodeId, direction })}
-          onToggleVisibility={(nodeId, visible) =>
-            dispatch({ type: 'UPDATE_NODE_META', nodeId, patch: { visible } })
-          }
-        />
+        {leftSidebarOpen && (
+          <LeftSidebar
+            project={project}
+            onSelect={(nodeId) => dispatch({ type: 'SELECT_NODE', nodeId })}
+            onAddNode={(nodeType, targetParentId) =>
+              dispatch({ type: 'ADD_NODE', nodeType, targetParentId })
+            }
+            onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
+            onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
+            onReorderNode={(nodeId, direction) => dispatch({ type: 'REORDER_NODE', nodeId, direction })}
+            onToggleVisibility={(nodeId, visible) =>
+              dispatch({ type: 'UPDATE_NODE_META', nodeId, patch: { visible } })
+            }
+          />
+        )}
 
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           <ViewportCanvas
@@ -405,43 +459,71 @@ export default function App() {
           />
 
           <CodeDrawer
-            code={generatedCpp}
-            options={cppOptions}
+            code={generatedCode}
+            language={exportLanguage}
+            options={codeOptions}
             isOpen={codeDrawerOpen}
             onToggleOpen={() => setCodeDrawerOpen((prev) => !prev)}
-            onChangeOptions={(patch) => setCppOptions((prev) => ({ ...prev, ...patch }))}
-            onDownloadCpp={handleDownloadCpp}
+            onChangeLanguage={setExportLanguage}
+            onChangeOptions={(patch) => setCodeOptions((prev) => ({ ...prev, ...patch }))}
+            onDownloadCode={handleDownloadCode}
             onNotify={(msg) => showToast(msg, 'success')}
           />
         </div>
 
-        <RightInspector
-          project={project}
-          onUpdateNodeMeta={(nodeId, patch, transient) =>
-            dispatch({ type: 'UPDATE_NODE_META', nodeId, patch, transient })
-          }
-          onUpdateWindow={(nodeId, patch, transient) =>
-            dispatch({ type: 'UPDATE_WINDOW', nodeId, patch, transient })
-          }
-          onUpdateWidgetProps={(nodeId, patch, transient) =>
-            dispatch({ type: 'UPDATE_WIDGET_PROPS', nodeId, patch, transient })
-          }
-          onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
-          onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
-          onAddWindow={() => dispatch({ type: 'ADD_NODE', nodeType: 'Window' })}
-          onApplyStylePreset={(preset) => dispatch({ type: 'APPLY_STYLE_PRESET', preset })}
-          onUpdateStyleFields={(patch, transient) =>
-            dispatch({ type: 'UPDATE_STYLE_FIELDS', patch, transient })
-          }
-          onUpdateStyleColor={(slot, color, transient) =>
-            dispatch({ type: 'UPDATE_STYLE_COLOR', slot, color, transient })
-          }
-          onBeginTransaction={() => dispatch({ type: 'BEGIN_TRANSACTION' })}
-          onCommitTransaction={() => dispatch({ type: 'COMMIT_TRANSACTION' })}
-        />
+        {rightSidebarOpen && (
+          <RightInspector
+            project={project}
+            onUpdateNodeMeta={(nodeId, patch, transient) =>
+              dispatch({ type: 'UPDATE_NODE_META', nodeId, patch, transient })
+            }
+            onUpdateWindow={(nodeId, patch, transient) =>
+              dispatch({ type: 'UPDATE_WINDOW', nodeId, patch, transient })
+            }
+            onUpdateWidgetProps={(nodeId, patch, transient) =>
+              dispatch({ type: 'UPDATE_WIDGET_PROPS', nodeId, patch, transient })
+            }
+            onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
+            onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
+            onAddWindow={() => dispatch({ type: 'ADD_NODE', nodeType: 'Window' })}
+            onApplyStylePreset={(preset) => dispatch({ type: 'APPLY_STYLE_PRESET', preset })}
+            onUpdateStyleFields={(patch, transient) =>
+              dispatch({ type: 'UPDATE_STYLE_FIELDS', patch, transient })
+            }
+            onUpdateStyleColor={(slot, color, transient) =>
+              dispatch({ type: 'UPDATE_STYLE_COLOR', slot, color, transient })
+            }
+            onBeginTransaction={() => dispatch({ type: 'BEGIN_TRANSACTION' })}
+            onCommitTransaction={() => dispatch({ type: 'COMMIT_TRANSACTION' })}
+          />
+        )}
       </div>
 
       {/* Native <dialog> Modals */}
+      <ImportCppDialog
+        open={importCppOpen}
+        onClose={() => setImportCppOpen(false)}
+        onImportCpp={({ project: imported, mode, applyStyle, warnings }) => {
+          dispatch({
+            type: mode === 'replace' ? 'IMPORT_CPP_REPLACE' : 'IMPORT_CPP_APPEND',
+            project: imported,
+            applyStyle,
+          });
+          setRuntime(createEmptyRuntimeState());
+          const warnSuffix =
+            warnings.length > 0
+              ? ` (${warnings.length} warning${warnings.length > 1 ? 's' : ''} preserved)`
+              : '';
+          showToast(
+            mode === 'replace'
+              ? `Imported C++ project "${imported.name}"${warnSuffix}`
+              : `Appended ${imported.rootWindowIds.length} window(s) from C++${warnSuffix}`,
+            warnings.length > 0 ? 'warning' : 'success',
+          );
+        }}
+        onNotify={(msg) => showToast(msg, 'info')}
+      />
+
       <TemplatesDialog
         open={templatesOpen}
         onClose={() => setTemplatesOpen(false)}

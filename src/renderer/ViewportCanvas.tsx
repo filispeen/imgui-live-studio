@@ -60,20 +60,29 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
     >
       {/* Subtle canvas utility rail */}
       <div
-        className="flex items-center justify-between px-4 h-9 border-b shrink-0 text-xs"
+        className="flex items-center justify-between gap-2 px-3 lg:px-4 h-9 border-b shrink-0 text-xs min-w-0"
         style={{
           backgroundColor: 'var(--studio-surface-1)',
           borderColor: 'var(--studio-border-subtle)',
           color: 'var(--studio-text-secondary)',
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--studio-text-primary)' }}>
-            {mode === 'edit' ? <MousePointer2 className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+        <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+          <span
+            className="flex items-center gap-1.5 font-medium whitespace-nowrap shrink-0"
+            style={{ color: 'var(--studio-text-primary)' }}
+          >
+            {mode === 'edit' ? <MousePointer2 className="w-3.5 h-3.5 shrink-0" /> : <Play className="w-3.5 h-3.5 shrink-0" />}
             <span>{mode === 'edit' ? 'Edit Mode' : 'Interact Mode'}</span>
           </span>
-          <span aria-hidden="true" style={{ color: 'var(--studio-border-strong)' }}>·</span>
-          <span className="truncate">
+          <span
+            aria-hidden="true"
+            className="hidden xl:inline shrink-0"
+            style={{ color: 'var(--studio-border-strong)' }}
+          >
+            ·
+          </span>
+          <span className="hidden xl:inline truncate">
             {mode === 'edit'
               ? 'Click any widget to inspect · Drag title bar or corner grip'
               : 'Live testing enabled — controls respond to input'}

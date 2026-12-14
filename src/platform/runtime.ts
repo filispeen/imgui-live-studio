@@ -1,3 +1,4 @@
+import { type ExportLanguage, getExportLanguageMeta } from '../codegen';
 import { triggerTextDownload } from '../storage/persistence';
 
 interface TauriWindowShape {
@@ -84,13 +85,15 @@ export function extractCommandErrorMessage(err: unknown, fallback: string): stri
   return fallback;
 }
 
-export async function saveCppFile(
+export async function saveCodeFile(
+  language: ExportLanguage,
   defaultFileName: string,
   content: string,
   adapters: PlatformAdapters = DEFAULT_ADAPTERS,
 ): Promise<FileSaveOutcome> {
+  const meta = getExportLanguageMeta(language);
   if (!adapters.isTauri()) {
-    adapters.downloadText(defaultFileName, content, 'text/x-c++src;charset=utf-8');
+    adapters.downloadText(defaultFileName, content, meta.mimeType);
     return { status: 'saved', target: defaultFileName, native: false };
   }
 
@@ -99,8 +102,8 @@ export async function saveCppFile(
       request: {
         defaultName: defaultFileName,
         content,
-        filterName: 'C++ Source / Header',
-        extensions: ['cpp', 'h', 'hpp'],
+        filterName: meta.filterName,
+        extensions: meta.fileExtensions,
       },
     });
     if (!response.saved || !response.path) {
@@ -110,10 +113,34 @@ export async function saveCppFile(
   } catch (err) {
     return {
       status: 'error',
-      message: extractCommandErrorMessage(err, 'Failed to save C++ file.'),
+      message: extractCommandErrorMessage(err, `Failed to save ${meta.shortLabel} file.`),
       native: true,
     };
   }
+}
+
+export async function saveCppFile(
+  defaultFileName: string,
+  content: string,
+  adapters: PlatformAdapters = DEFAULT_ADAPTERS,
+): Promise<FileSaveOutcome> {
+  return saveCodeFile('cpp', defaultFileName, content, adapters);
+}
+
+export async function saveRustFile(
+  defaultFileName: string,
+  content: string,
+  adapters: PlatformAdapters = DEFAULT_ADAPTERS,
+): Promise<FileSaveOutcome> {
+  return saveCodeFile('rust', defaultFileName, content, adapters);
+}
+
+export async function savePythonFile(
+  defaultFileName: string,
+  content: string,
+  adapters: PlatformAdapters = DEFAULT_ADAPTERS,
+): Promise<FileSaveOutcome> {
+  return saveCodeFile('python', defaultFileName, content, adapters);
 }
 
 export async function saveJsonFile(
@@ -165,6 +192,27 @@ export async function openNativeJsonFile(
     return {
       status: 'error',
       message: extractCommandErrorMessage(err, 'Failed to open JSON project file.'),
+    };
+  }
+}
+
+export async function openNativeCppFile(
+  adapters: PlatformAdapters = DEFAULT_ADAPTERS,
+): Promise<FileOpenOutcome> {
+  if (!adapters.isTauri()) {
+    return { status: 'unsupported' };
+  }
+
+  try {
+    const response = await adapters.invoke<NativeOpenResponse>('open_cpp_file');
+    if (response.cancelled || response.content === null || response.path === null) {
+      return { status: 'cancelled' };
+    }
+    return { status: 'opened', content: response.content, path: response.path };
+  } catch (err) {
+    return {
+      status: 'error',
+      message: extractCommandErrorMessage(err, 'Failed to open C++ source file.'),
     };
   }
 }

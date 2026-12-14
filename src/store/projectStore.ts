@@ -555,6 +555,8 @@ export type ProjectAction =
   | { type: 'UPDATE_VIEWPORT'; patch: Partial<ViewportConfig> }
   | { type: 'RESET_WINDOWS_IN_VIEW' }
   | { type: 'LOAD_PROJECT'; project: ProjectState; clearHistory?: boolean }
+  | { type: 'IMPORT_CPP_REPLACE'; project: ProjectState; applyStyle?: boolean }
+  | { type: 'IMPORT_CPP_APPEND'; project: ProjectState; applyStyle?: boolean }
   | { type: 'BEGIN_TRANSACTION' }
   | { type: 'COMMIT_TRANSACTION' }
   | { type: 'UNDO' }
@@ -676,6 +678,47 @@ function applyProjectMutation(project: ProjectState, action: ProjectAction): Pro
           zoom: 1,
           pan: { x: 0, y: 0 },
         },
+      };
+    }
+    case 'IMPORT_CPP_REPLACE': {
+      return {
+        ...action.project,
+        style: action.applyStyle === false ? project.style : action.project.style,
+        viewport: { ...project.viewport, pan: { ...project.viewport.pan } },
+      };
+    }
+    case 'IMPORT_CPP_APPEND': {
+      const addedNodes: Record<string, SceneNode> = {};
+      const appendedRootIds: string[] = [];
+      const existingWinCount = project.rootWindowIds.length;
+
+      action.project.rootWindowIds.forEach((rootId, idx) => {
+        const origRoot = action.project.nodes[rootId];
+        if (!origRoot) return;
+        const clonedRootId = cloneSubtree(action.project.nodes, rootId, '', addedNodes, false);
+        const clonedRoot = addedNodes[clonedRootId];
+        if (clonedRoot && clonedRoot.type === 'Window' && existingWinCount > 0) {
+          addedNodes[clonedRootId] = {
+            ...clonedRoot,
+            pos: {
+              x: clonedRoot.pos.x + 28 * (existingWinCount + idx),
+              y: clonedRoot.pos.y + 24 * (existingWinCount + idx),
+            },
+          };
+        }
+        appendedRootIds.push(clonedRootId);
+      });
+
+      if (appendedRootIds.length === 0) {
+        return action.applyStyle ? { ...project, style: action.project.style } : project;
+      }
+
+      return {
+        ...project,
+        rootWindowIds: [...project.rootWindowIds, ...appendedRootIds],
+        nodes: { ...project.nodes, ...addedNodes },
+        selectedId: appendedRootIds[0] ?? project.selectedId,
+        style: action.applyStyle ? action.project.style : project.style,
       };
     }
     default:
