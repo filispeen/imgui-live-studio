@@ -1,0 +1,426 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import {
+  type CppGeneratorOptions,
+  DEFAULT_CPP_OPTIONS,
+  generateCppCode,
+} from './codegen/cppGenerator';
+import { CodeDrawer } from './components/CodeDrawer';
+import {
+  JsonProjectDialog,
+  ResetConfirmDialog,
+  TemplatesDialog,
+} from './components/Dialogs';
+import { LeftSidebar } from './components/LeftSidebar';
+import { RightInspector } from './components/RightInspector';
+import { TopToolbar } from './components/TopToolbar';
+import { createEmptyProjectState } from './model/defaults';
+import type { ProjectState } from './model/types';
+import { createEmptyRuntimeState, type ImGuiRuntimeState } from './renderer/runtimeState';
+import { ViewportCanvas } from './renderer/ViewportCanvas';
+import {
+  exportProjectJsonString,
+  loadSavedProject,
+  loadSavedStudioTheme,
+  saveProjectToStorage,
+  saveStudioTheme,
+  type StudioTheme,
+  triggerTextDownload,
+} from './storage/persistence';
+import { createHistoryState, historyReducer } from './store/projectStore';
+import { buildDebugTelemetryTemplate, type ProjectTemplate } from './templates/presets';
+
+interface ToastMessage {
+  id: number;
+  kind: 'info' | 'warning' | 'success';
+  text: string;
+}
+
+function createBootState(): { project: ProjectState; warning?: string } {
+  const loaded = loadSavedProject();
+  if (loaded.project) {
+    return { project: loaded.project };
+  }
+  return {
+    project: buildDebugTelemetryTemplate(),
+    warning: loaded.warning,
+  };
+}
+
+export default function App() {
+  const bootRef = useRef<{ project: ProjectState; warning?: string } | null>(null);
+  if (bootRef.current === null) {
+    bootRef.current = createBootState();
+  }
+
+  const [history, dispatch] = useReducer(
+    historyReducer,
+    bootRef.current.project,
+    createHistoryState,
+  );
+  const project = history.present;
+
+  const [studioTheme, setStudioTheme] = useState<StudioTheme>(() => loadSavedStudioTheme());
+  const [runtime, setRuntime] = useState<ImGuiRuntimeState>(() => createEmptyRuntimeState());
+  const [codeDrawerOpen, setCodeDrawerOpen] = useState(true);
+  const [cppOptions, setCppOptions] = useState<CppGeneratorOptions>(DEFAULT_CPP_OPTIONS);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info') => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), kind, text });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  // Show boot warning once if saved localStorage was invalid
+  useEffect(() => {
+    if (bootRef.current?.warning) {
+      showToast(bootRef.current.warning, 'warning');
+    }
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, [showToast]);
+
+  // Sync Studio theme class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (studioTheme === 'dark') {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    } else {
+      root.classList.add('light');
+      root.classList.remove('dark');
+    }
+    saveStudioTheme(studioTheme);
+  }, [studioTheme]);
+
+  // Debounced autosave to localStorage with cleanup
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const result = saveProjectToStorage(project);
+      if (!result.ok && result.error) {
+        showToast(result.error, 'warning');
+      }
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [project, showToast]);
+
+  // Global keyboard shortcuts with clean teardown
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isFormField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (templatesOpen || jsonDialogOpen || resetDialogOpen) return;
+
+      const isMod = e.metaKey || e.ctrlKey;
+
+      if (isMod && e.key.toLowerCase() === 'z') {
+        if (isFormField) return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          dispatch({ type: 'REDO' });
+        } else {
+          dispatch({ type: 'UNDO' });
+        }
+        return;
+      }
+
+      if (isMod && e.key.toLowerCase() === 'y') {
+        if (isFormField) return;
+        e.preventDefault();
+        dispatch({ type: 'REDO' });
+        return;
+      }
+
+      if (isMod && e.key.toLowerCase() === 'd') {
+        if (isFormField) return;
+        if (project.selectedId) {
+          e.preventDefault();
+          dispatch({ type: 'DUPLICATE_NODE', nodeId: project.selectedId });
+        }
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !isFormField) {
+        if (project.selectedId && project.viewport.mode === 'edit') {
+          e.preventDefault();
+          dispatch({ type: 'DELETE_NODE', nodeId: project.selectedId });
+        }
+        return;
+      }
+
+      if (e.key === 'Escape' && !isFormField) {
+        dispatch({ type: 'SELECT_NODE', nodeId: null });
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [jsonDialogOpen, project.selectedId, project.viewport.mode, resetDialogOpen, templatesOpen]);
+
+  const generatedCpp = useMemo(
+    () => generateCppCode(project, cppOptions),
+    [project, cppOptions],
+  );
+
+  const handleDownloadCpp = useCallback(() => {
+    const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_ui';
+    triggerTextDownload(`${safeName}.cpp`, generatedCpp, 'text/x-c++src;charset=utf-8');
+    showToast(`Downloaded ${safeName}.cpp`, 'success');
+  }, [generatedCpp, project.name, showToast]);
+
+  const handleDownloadJson = useCallback(() => {
+    const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_project';
+    triggerTextDownload(`${safeName}.json`, exportProjectJsonString(project), 'application/json;charset=utf-8');
+    showToast(`Downloaded ${safeName}.json`, 'success');
+  }, [project, showToast]);
+
+  const handleLoadTemplate = useCallback(
+    (tpl: ProjectTemplate) => {
+      dispatch({ type: 'LOAD_PROJECT', project: tpl.build() });
+      setRuntime(createEmptyRuntimeState());
+      showToast(`Loaded template: ${tpl.name}`, 'success');
+    },
+    [showToast],
+  );
+
+  const handleExportPrimaryCta = useCallback(() => {
+    setCodeDrawerOpen(true);
+    handleDownloadCpp();
+  }, [handleDownloadCpp]);
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden relative">
+      {/* Narrow viewport guard (< 1024px) */}
+      <div
+        className="hidden max-[1023px]:flex fixed inset-0 z-50 items-center justify-center p-6 text-center"
+        style={{ backgroundColor: 'var(--studio-bg-canvas)' }}
+      >
+        <div
+          className="max-w-md p-6 rounded-md border space-y-2"
+          style={{
+            backgroundColor: 'var(--studio-surface-1)',
+            borderColor: 'var(--studio-border-strong)',
+          }}
+        >
+          <div className="flex items-center justify-center gap-2" style={{ color: 'var(--studio-warning-fg)' }}>
+            <AlertTriangle className="w-5 h-5" />
+            <h1 className="text-base font-semibold" style={{ color: 'var(--studio-text-primary)' }}>
+              Desktop Viewport Required
+            </h1>
+          </div>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-text-secondary)' }}>
+            ImGui Live Studio is a multi-pane IDE designed for desktop screens of at least 1024px wide (1280×720 or higher recommended). Please widen your browser window.
+          </p>
+        </div>
+      </div>
+
+      {/* Main Desktop IDE Shell */}
+      <TopToolbar
+        projectName={project.name}
+        mode={project.viewport.mode}
+        canUndo={history.past.length > 0}
+        canRedo={history.future.length > 0}
+        undoCount={history.past.length}
+        redoCount={history.future.length}
+        studioTheme={studioTheme}
+        onProjectNameChange={(name) => dispatch({ type: 'SET_PROJECT_NAME', name })}
+        onModeChange={(mode) => dispatch({ type: 'UPDATE_VIEWPORT', patch: { mode } })}
+        onUndo={() => dispatch({ type: 'UNDO' })}
+        onRedo={() => dispatch({ type: 'REDO' })}
+        onOpenTemplates={() => setTemplatesOpen(true)}
+        onOpenJsonDialog={() => setJsonDialogOpen(true)}
+        onOpenResetDialog={() => setResetDialogOpen(true)}
+        onToggleStudioTheme={() => setStudioTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onExportCpp={handleExportPrimaryCta}
+      />
+
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <LeftSidebar
+          project={project}
+          onSelect={(nodeId) => dispatch({ type: 'SELECT_NODE', nodeId })}
+          onAddNode={(nodeType, targetParentId) =>
+            dispatch({ type: 'ADD_NODE', nodeType, targetParentId })
+          }
+          onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
+          onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
+          onReorderNode={(nodeId, direction) => dispatch({ type: 'REORDER_NODE', nodeId, direction })}
+          onToggleVisibility={(nodeId, visible) =>
+            dispatch({ type: 'UPDATE_NODE_META', nodeId, patch: { visible } })
+          }
+        />
+
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <ViewportCanvas
+            project={project}
+            runtime={runtime}
+            onSelect={(nodeId) => dispatch({ type: 'SELECT_NODE', nodeId })}
+            onBeginTransaction={() => dispatch({ type: 'BEGIN_TRANSACTION' })}
+            onCommitTransaction={() => dispatch({ type: 'COMMIT_TRANSACTION' })}
+            onMoveWindow={(nodeId, pos) =>
+              dispatch({ type: 'UPDATE_WINDOW', nodeId, patch: { pos }, transient: true })
+            }
+            onResizeWindow={(nodeId, size) =>
+              dispatch({ type: 'UPDATE_WINDOW', nodeId, patch: { size }, transient: true })
+            }
+            onToggleCollapse={(nodeId, collapsed) =>
+              dispatch({ type: 'UPDATE_WINDOW', nodeId, patch: { collapsed } })
+            }
+            onToggleSnap={() =>
+              dispatch({
+                type: 'UPDATE_VIEWPORT',
+                patch: { snapToGrid: !project.viewport.snapToGrid },
+              })
+            }
+            onToggleGrid={() =>
+              dispatch({
+                type: 'UPDATE_VIEWPORT',
+                patch: { showGrid: !project.viewport.showGrid },
+              })
+            }
+            onResetViewport={() => dispatch({ type: 'RESET_WINDOWS_IN_VIEW' })}
+            onAddWindow={() => dispatch({ type: 'ADD_NODE', nodeType: 'Window' })}
+            onResetRuntime={() => {
+              setRuntime(createEmptyRuntimeState());
+              showToast('Reset interactive runtime widget values', 'info');
+            }}
+            onUpdateRuntime={setRuntime}
+          />
+
+          <CodeDrawer
+            code={generatedCpp}
+            options={cppOptions}
+            isOpen={codeDrawerOpen}
+            onToggleOpen={() => setCodeDrawerOpen((prev) => !prev)}
+            onChangeOptions={(patch) => setCppOptions((prev) => ({ ...prev, ...patch }))}
+            onDownloadCpp={handleDownloadCpp}
+            onNotify={(msg) => showToast(msg, 'success')}
+          />
+        </div>
+
+        <RightInspector
+          project={project}
+          onUpdateNodeMeta={(nodeId, patch, transient) =>
+            dispatch({ type: 'UPDATE_NODE_META', nodeId, patch, transient })
+          }
+          onUpdateWindow={(nodeId, patch, transient) =>
+            dispatch({ type: 'UPDATE_WINDOW', nodeId, patch, transient })
+          }
+          onUpdateWidgetProps={(nodeId, patch, transient) =>
+            dispatch({ type: 'UPDATE_WIDGET_PROPS', nodeId, patch, transient })
+          }
+          onDeleteNode={(nodeId) => dispatch({ type: 'DELETE_NODE', nodeId })}
+          onDuplicateNode={(nodeId) => dispatch({ type: 'DUPLICATE_NODE', nodeId })}
+          onAddWindow={() => dispatch({ type: 'ADD_NODE', nodeType: 'Window' })}
+          onApplyStylePreset={(preset) => dispatch({ type: 'APPLY_STYLE_PRESET', preset })}
+          onUpdateStyleFields={(patch, transient) =>
+            dispatch({ type: 'UPDATE_STYLE_FIELDS', patch, transient })
+          }
+          onUpdateStyleColor={(slot, color, transient) =>
+            dispatch({ type: 'UPDATE_STYLE_COLOR', slot, color, transient })
+          }
+          onBeginTransaction={() => dispatch({ type: 'BEGIN_TRANSACTION' })}
+          onCommitTransaction={() => dispatch({ type: 'COMMIT_TRANSACTION' })}
+        />
+      </div>
+
+      {/* Native <dialog> Modals */}
+      <TemplatesDialog
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        onSelectTemplate={handleLoadTemplate}
+      />
+
+      <JsonProjectDialog
+        open={jsonDialogOpen}
+        project={project}
+        onClose={() => setJsonDialogOpen(false)}
+        onImportProject={(imported) => {
+          dispatch({ type: 'LOAD_PROJECT', project: imported });
+          setRuntime(createEmptyRuntimeState());
+          showToast(`Imported project "${imported.name}"`, 'success');
+        }}
+        onDownloadJson={handleDownloadJson}
+        onNotify={(msg) => showToast(msg, 'success')}
+      />
+
+      <ResetConfirmDialog
+        open={resetDialogOpen}
+        onClose={() => setResetDialogOpen(false)}
+        onResetToDemo={() => {
+          dispatch({ type: 'LOAD_PROJECT', project: buildDebugTelemetryTemplate() });
+          setRuntime(createEmptyRuntimeState());
+          showToast('Restored default Engine Diagnostics workspace', 'info');
+        }}
+        onResetToEmpty={() => {
+          dispatch({ type: 'LOAD_PROJECT', project: createEmptyProjectState() });
+          setRuntime(createEmptyRuntimeState());
+          showToast('Created blank single-window project', 'info');
+        }}
+      />
+
+      {/* Non-intrusive semantic toast with icon + text (never hue-only) */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-40 flex items-center gap-2 px-3 py-2 rounded-sm border text-xs shadow-lg"
+          style={{
+            backgroundColor:
+              toast.kind === 'warning'
+                ? 'var(--studio-warning-bg)'
+                : toast.kind === 'success'
+                ? 'var(--studio-success-bg)'
+                : 'var(--studio-info-bg)',
+            borderColor:
+              toast.kind === 'warning'
+                ? 'var(--studio-warning-border)'
+                : toast.kind === 'success'
+                ? 'var(--studio-success-border)'
+                : 'var(--studio-info-border)',
+            color:
+              toast.kind === 'warning'
+                ? 'var(--studio-warning-fg)'
+                : toast.kind === 'success'
+                ? 'var(--studio-success-fg)'
+                : 'var(--studio-info-fg)',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          {toast.kind === 'warning' ? (
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          ) : toast.kind === 'success' ? (
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <Info className="w-3.5 h-3.5 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+}

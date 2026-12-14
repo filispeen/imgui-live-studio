@@ -1,0 +1,893 @@
+import React, { useRef } from 'react';
+import type {
+  CanvasMode,
+  ImGuiWidgetNode,
+  RgbaColor,
+  SceneNode,
+} from '../model/types';
+import {
+  groupChildrenIntoRows,
+  hexToRgba,
+  rgbaToCss,
+  rgbaToHex,
+} from './imguiStyleVars';
+import {
+  getRuntimeActiveTab,
+  getRuntimeBool,
+  getRuntimeColor,
+  getRuntimeComboIndex,
+  getRuntimeNumber,
+  getRuntimeRadioGroup,
+  getRuntimeString,
+  type ImGuiRuntimeState,
+} from './runtimeState';
+
+export interface WidgetRendererProps {
+  nodeId: string;
+  nodes: Record<string, SceneNode>;
+  mode: CanvasMode;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  runtime: ImGuiRuntimeState;
+  onUpdateRuntime: (updater: (prev: ImGuiRuntimeState) => ImGuiRuntimeState) => void;
+}
+
+function formatImGuiNumber(value: number, format?: string, isInt = false): string {
+  if (isInt) return String(Math.round(value));
+  const match = format?.match(/%\.(\d+)f/);
+  const decimals = match ? Math.min(6, Math.max(0, parseInt(match[1], 10))) : 2;
+  return value.toFixed(decimals);
+}
+
+export const ImGuiChildrenRenderer: React.FC<{
+  childIds: readonly string[];
+  nodes: Record<string, SceneNode>;
+  mode: CanvasMode;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  runtime: ImGuiRuntimeState;
+  onUpdateRuntime: (updater: (prev: ImGuiRuntimeState) => ImGuiRuntimeState) => void;
+}> = ({ childIds, nodes, mode, selectedId, onSelect, runtime, onUpdateRuntime }) => {
+  const rows = groupChildrenIntoRows(childIds, nodes);
+
+  return (
+    <div className="imgui-vstack">
+      {rows.map((row, rowIdx) => {
+        if (!row.isHorizontal && row.items.length === 1) {
+          return (
+            <ImGuiWidgetRenderer
+              key={row.items[0].nodeId}
+              nodeId={row.items[0].nodeId}
+              nodes={nodes}
+              mode={mode}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              runtime={runtime}
+              onUpdateRuntime={onUpdateRuntime}
+            />
+          );
+        }
+        return (
+          <div key={`row_${rowIdx}_${row.items[0]?.nodeId ?? rowIdx}`} className="imgui-hstack">
+            {row.items.map((item) => (
+              <div
+                key={item.nodeId}
+                className="imgui-hstack-item"
+                style={
+                  item.spacing !== undefined && item.spacing >= 0
+                    ? { marginLeft: `${item.spacing}px` }
+                    : undefined
+                }
+              >
+                <ImGuiWidgetRenderer
+                  nodeId={item.nodeId}
+                  nodes={nodes}
+                  mode={mode}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  runtime={runtime}
+                  onUpdateRuntime={onUpdateRuntime}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
+  nodeId,
+  nodes,
+  mode,
+  selectedId,
+  onSelect,
+  runtime,
+  onUpdateRuntime,
+}) => {
+  const node = nodes[nodeId];
+  const dragOriginRef = useRef<{ x: number; startVal: number } | null>(null);
+
+  if (!node || node.type === 'Window' || !node.visible) return null;
+
+  const widget: ImGuiWidgetNode = node;
+  const isEdit = mode === 'edit';
+  const isSelected = isEdit && selectedId === widget.id;
+  const isDisabled = Boolean(widget.props.disabled);
+
+  const handleWrapperClick = (e: React.MouseEvent) => {
+    if (!isEdit) return;
+    e.stopPropagation();
+    onSelect(widget.id);
+  };
+
+  const wrapperClass = [
+    'imgui-node-wrap',
+    isEdit ? 'imgui-node-editable' : '',
+    isSelected ? 'imgui-node-selected' : '',
+    isDisabled ? 'imgui-node-disabled' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const renderContent = (): React.ReactNode => {
+    switch (widget.type) {
+      case 'CollapsingHeader': {
+        const isOpen = isEdit
+          ? widget.props.defaultOpen !== false
+          : getRuntimeBool(runtime, widget, widget.props.defaultOpen !== false);
+        return (
+          <div className="imgui-collapsing-header">
+            <button
+              type="button"
+              className="imgui-header-bar"
+              aria-expanded={isOpen}
+              onClick={(e) => {
+                if (isEdit) return;
+                e.stopPropagation();
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  booleans: { ...prev.booleans, [widget.id]: !isOpen },
+                }));
+              }}
+            >
+              <span className="imgui-caret" aria-hidden="true">
+                {isOpen ? '▾' : '▸'}
+              </span>
+              <span className="imgui-label-text">{widget.label}</span>
+            </button>
+            {isOpen && (
+              <div className="imgui-header-body">
+                {widget.children.length > 0 ? (
+                  <ImGuiChildrenRenderer
+                    childIds={widget.children}
+                    nodes={nodes}
+                    mode={mode}
+                    selectedId={selectedId}
+                    onSelect={onSelect}
+                    runtime={runtime}
+                    onUpdateRuntime={onUpdateRuntime}
+                  />
+                ) : (
+                  isEdit && <div className="imgui-empty-slot">Empty CollapsingHeader</div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'TreeNode': {
+        const isOpen = isEdit
+          ? widget.props.defaultOpen !== false
+          : getRuntimeBool(runtime, widget, widget.props.defaultOpen !== false);
+        return (
+          <div className="imgui-tree-node">
+            <button
+              type="button"
+              className="imgui-tree-toggle"
+              aria-expanded={isOpen}
+              onClick={(e) => {
+                if (isEdit) return;
+                e.stopPropagation();
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  booleans: { ...prev.booleans, [widget.id]: !isOpen },
+                }));
+              }}
+            >
+              <span className="imgui-caret" aria-hidden="true">
+                {isOpen ? '▾' : '▸'}
+              </span>
+              <span className="imgui-label-text">{widget.label}</span>
+            </button>
+            {isOpen && (
+              <div className="imgui-tree-indent">
+                {widget.children.length > 0 ? (
+                  <ImGuiChildrenRenderer
+                    childIds={widget.children}
+                    nodes={nodes}
+                    mode={mode}
+                    selectedId={selectedId}
+                    onSelect={onSelect}
+                    runtime={runtime}
+                    onUpdateRuntime={onUpdateRuntime}
+                  />
+                ) : (
+                  isEdit && <div className="imgui-empty-slot">Empty TreeNode</div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'Child': {
+        const w = widget.props.size?.x ?? 0;
+        const h = widget.props.size?.y ?? 120;
+        const hasBorder = widget.props.border !== false;
+        return (
+          <div
+            className={`imgui-child-region ${hasBorder ? 'imgui-child-bordered' : ''}`}
+            style={{
+              width: w > 0 ? `${w}px` : '100%',
+              height: h > 0 ? `${h}px` : 'auto',
+              minHeight: h > 0 ? `${h}px` : '48px',
+            }}
+          >
+            {widget.children.length > 0 ? (
+              <ImGuiChildrenRenderer
+                childIds={widget.children}
+                nodes={nodes}
+                mode={mode}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                runtime={runtime}
+                onUpdateRuntime={onUpdateRuntime}
+              />
+            ) : (
+              isEdit && <div className="imgui-empty-slot">Empty Child ({widget.label})</div>
+            )}
+          </div>
+        );
+      }
+
+      case 'Group': {
+        return (
+          <div className={`imgui-group ${isEdit ? 'imgui-group-edit' : ''}`}>
+            {widget.children.length > 0 ? (
+              <ImGuiChildrenRenderer
+                childIds={widget.children}
+                nodes={nodes}
+                mode={mode}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                runtime={runtime}
+                onUpdateRuntime={onUpdateRuntime}
+              />
+            ) : (
+              isEdit && <div className="imgui-empty-slot">Empty Group</div>
+            )}
+          </div>
+        );
+      }
+
+      case 'TabBar': {
+        const visibleTabs = widget.children.filter((cid) => {
+          const c = nodes[cid];
+          return c && c.type === 'TabItem' && c.visible;
+        });
+        const selectedTabInTree = visibleTabs.find((tid) => {
+          if (selectedId === tid) return true;
+          // Also activate the tab containing the currently selected descendant in Edit Mode
+          const tabNode = nodes[tid];
+          if (!tabNode || !selectedId) return false;
+          let cursor: SceneNode | undefined = nodes[selectedId];
+          while (cursor && cursor.type !== 'Window') {
+            if (cursor.parentId === tid) return true;
+            cursor = nodes[cursor.parentId];
+          }
+          return false;
+        });
+        const activeTabId = isEdit
+          ? (selectedTabInTree ?? getRuntimeActiveTab(runtime, widget.id, visibleTabs))
+          : getRuntimeActiveTab(runtime, widget.id, visibleTabs);
+
+        const activeTabNode = activeTabId ? nodes[activeTabId] : null;
+
+        return (
+          <div className="imgui-tabbar">
+            <div className="imgui-tabbar-strip" role="tablist" aria-label={widget.label}>
+              {visibleTabs.map((tabId) => {
+                const tabNode = nodes[tabId];
+                if (!tabNode || tabNode.type !== 'TabItem') return null;
+                const active = tabId === activeTabId;
+                return (
+                  <button
+                    key={tabId}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`imgui-tab-btn ${active ? 'imgui-tab-active' : ''} ${
+                      isEdit && selectedId === tabId ? 'imgui-tab-selected-outline' : ''
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateRuntime((prev) => ({
+                        ...prev,
+                        activeTabs: { ...prev.activeTabs, [widget.id]: tabId },
+                      }));
+                      if (isEdit) {
+                        onSelect(tabId);
+                      }
+                    }}
+                  >
+                    {tabNode.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="imgui-tabbar-panel" role="tabpanel">
+              {activeTabNode && activeTabNode.type === 'TabItem' ? (
+                activeTabNode.children.length > 0 ? (
+                  <ImGuiChildrenRenderer
+                    childIds={activeTabNode.children}
+                    nodes={nodes}
+                    mode={mode}
+                    selectedId={selectedId}
+                    onSelect={onSelect}
+                    runtime={runtime}
+                    onUpdateRuntime={onUpdateRuntime}
+                  />
+                ) : (
+                  isEdit && <div className="imgui-empty-slot">Empty TabItem ({activeTabNode.label})</div>
+                )
+              ) : (
+                isEdit && <div className="imgui-empty-slot">No TabItems in TabBar</div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      case 'TabItem': {
+        // Rendered inside TabBar directly; fallback only if orphaned
+        return (
+          <div className="imgui-tab-orphan">
+            <span>{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'Table': {
+        const columns = widget.props.columns && widget.props.columns.length > 0
+          ? widget.props.columns
+          : ['Column A', 'Column B'];
+        const colCount = columns.length;
+        const visibleChildren = widget.children.filter((cid) => nodes[cid]?.visible);
+        const rows: string[][] = [];
+        for (let i = 0; i < visibleChildren.length; i += colCount) {
+          rows.push(visibleChildren.slice(i, i + colCount));
+        }
+
+        return (
+          <div
+            className={`imgui-table-wrap ${widget.props.tableBorders ? 'imgui-table-bordered' : ''} ${
+              widget.props.tableRowBg ? 'imgui-table-row-bg' : ''
+            }`}
+          >
+            <table className="imgui-table">
+              <thead>
+                <tr>
+                  {columns.map((col, idx) => (
+                    <th key={`${col}_${idx}`}>{col}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.length > 0 ? (
+                  rows.map((cells, rIdx) => (
+                    <tr key={`tr_${rIdx}`}>
+                      {columns.map((_, cIdx) => {
+                        const cellNodeId = cells[cIdx];
+                        return (
+                          <td key={`td_${rIdx}_${cIdx}`}>
+                            {cellNodeId ? (
+                              <ImGuiWidgetRenderer
+                                nodeId={cellNodeId}
+                                nodes={nodes}
+                                mode={mode}
+                                selectedId={selectedId}
+                                onSelect={onSelect}
+                                runtime={runtime}
+                                onUpdateRuntime={onUpdateRuntime}
+                              />
+                            ) : null}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={colCount} className="imgui-empty-slot">
+                      Add child widgets to populate table cells
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        );
+      }
+
+      case 'Text':
+        return <div className="imgui-text">{widget.props.text ?? widget.label}</div>;
+
+      case 'TextColored':
+        return (
+          <div
+            className="imgui-text"
+            style={{ color: rgbaToCss(widget.props.color ?? { r: 0.4, g: 0.8, b: 1, a: 1 }) }}
+          >
+            {widget.props.text ?? widget.label}
+          </div>
+        );
+
+      case 'TextWrapped':
+        return <div className="imgui-text imgui-text-wrapped">{widget.props.text ?? widget.label}</div>;
+
+      case 'BulletText':
+        return (
+          <div className="imgui-bullet-text">
+            <span className="imgui-bullet-dot" aria-hidden="true">
+              •
+            </span>
+            <span>{widget.props.text ?? widget.label}</span>
+          </div>
+        );
+
+      case 'Button': {
+        const w = widget.props.size?.x ?? 0;
+        const h = widget.props.size?.y ?? 0;
+        const clicks = runtime.buttonClicks[widget.id] ?? 0;
+        return (
+          <button
+            type="button"
+            disabled={isDisabled}
+            className={`imgui-button ${widget.props.fullWidth ? 'imgui-full-width' : ''}`}
+            style={{
+              width: widget.props.fullWidth ? '100%' : w > 0 ? `${w}px` : undefined,
+              height: h > 0 ? `${h}px` : undefined,
+            }}
+            onClick={(e) => {
+              if (isEdit) return;
+              e.stopPropagation();
+              onUpdateRuntime((prev) => ({
+                ...prev,
+                buttonClicks: {
+                  ...prev.buttonClicks,
+                  [widget.id]: (prev.buttonClicks[widget.id] ?? 0) + 1,
+                },
+              }));
+            }}
+          >
+            <span>{widget.label}</span>
+            {!isEdit && clicks > 0 && (
+              <span className="imgui-btn-click-count" aria-label={`Clicked ${clicks} times`}>
+                ({clicks})
+              </span>
+            )}
+          </button>
+        );
+      }
+
+      case 'Checkbox': {
+        const checked = isEdit
+          ? Boolean(widget.props.checked)
+          : getRuntimeBool(runtime, widget, Boolean(widget.props.checked));
+        return (
+          <label className="imgui-checkbox-row">
+            <input
+              type="checkbox"
+              className="imgui-sr-input"
+              checked={checked}
+              disabled={isDisabled || isEdit}
+              onChange={() => {
+                if (isEdit) return;
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  booleans: { ...prev.booleans, [widget.id]: !checked },
+                }));
+              }}
+            />
+            <span className="imgui-checkbox-box" aria-hidden="true">
+              {checked && (
+                <svg viewBox="0 0 12 12" className="imgui-checkmark-svg">
+                  <path
+                    d="M2.2 6.3 4.8 8.9 9.8 3.2"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+            </span>
+            <span className="imgui-label-text">{widget.label}</span>
+          </label>
+        );
+      }
+
+      case 'RadioButton': {
+        const group = widget.props.radioGroup ?? 'group';
+        const myVal = widget.props.radioValue ?? 0;
+        const checked = isEdit
+          ? Boolean(widget.props.checked)
+          : getRuntimeRadioGroup(runtime, group, widget.props.checked ? myVal : -1) === myVal;
+        return (
+          <label className="imgui-checkbox-row">
+            <input
+              type="radio"
+              className="imgui-sr-input"
+              name={`imgui_radio_${group}`}
+              checked={checked}
+              disabled={isDisabled || isEdit}
+              onChange={() => {
+                if (isEdit) return;
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  radioGroups: { ...prev.radioGroups, [group]: myVal },
+                }));
+              }}
+            />
+            <span className="imgui-radio-circle" aria-hidden="true">
+              {checked && <span className="imgui-radio-dot" />}
+            </span>
+            <span className="imgui-label-text">{widget.label}</span>
+          </label>
+        );
+      }
+
+      case 'SliderFloat':
+      case 'SliderInt': {
+        const isInt = widget.type === 'SliderInt';
+        const min = widget.props.min ?? 0;
+        const max = widget.props.max ?? (isInt ? 100 : 1);
+        const safeMax = max > min ? max : min + 1;
+        const current = isEdit
+          ? (widget.props.value ?? min)
+          : getRuntimeNumber(runtime, widget, widget.props.value ?? min);
+        const clamped = Math.min(safeMax, Math.max(min, current));
+        const pct = ((clamped - min) / (safeMax - min)) * 100;
+
+        return (
+          <div className="imgui-control-row">
+            <div className="imgui-slider-track">
+              <div
+                className="imgui-slider-grab"
+                style={{ left: `calc(${pct}% - var(--imgui-grab-min-size) * ${pct / 100})` }}
+              />
+              <span className="imgui-slider-value tabular-nums">
+                {formatImGuiNumber(clamped, widget.props.format, isInt)}
+              </span>
+              <input
+                type="range"
+                aria-label={widget.label}
+                className="imgui-slider-native"
+                min={min}
+                max={safeMax}
+                step={isInt ? 1 : (safeMax - min) / 200}
+                value={clamped}
+                disabled={isDisabled || isEdit}
+                onChange={(e) => {
+                  if (isEdit) return;
+                  const nextVal = isInt ? Math.round(Number(e.target.value)) : Number(e.target.value);
+                  onUpdateRuntime((prev) => ({
+                    ...prev,
+                    numbers: { ...prev.numbers, [widget.id]: nextVal },
+                  }));
+                }}
+              />
+            </div>
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'DragFloat': {
+        const min = widget.props.min ?? -100;
+        const max = widget.props.max ?? 100;
+        const speed = widget.props.speed ?? 0.05;
+        const current = isEdit
+          ? (widget.props.value ?? 0)
+          : getRuntimeNumber(runtime, widget, widget.props.value ?? 0);
+
+        return (
+          <div className="imgui-control-row">
+            <div
+              className="imgui-drag-box tabular-nums"
+              onPointerDown={(e) => {
+                if (isEdit || isDisabled) return;
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragOriginRef.current = { x: e.clientX, startVal: current };
+              }}
+              onPointerMove={(e) => {
+                if (!dragOriginRef.current || isEdit) return;
+                const dx = e.clientX - dragOriginRef.current.x;
+                const next = Math.min(max, Math.max(min, dragOriginRef.current.startVal + dx * speed));
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  numbers: { ...prev.numbers, [widget.id]: next },
+                }));
+              }}
+              onPointerUp={(e) => {
+                if (dragOriginRef.current) {
+                  dragOriginRef.current = null;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }
+              }}
+              title={isEdit ? widget.label : 'Drag horizontally to scrub value'}
+            >
+              {formatImGuiNumber(current, widget.props.format, false)}
+            </div>
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'InputText': {
+        const val = isEdit
+          ? (widget.props.inputValue ?? '')
+          : getRuntimeString(runtime, widget, widget.props.inputValue ?? '');
+        return (
+          <div className="imgui-control-row">
+            <input
+              type="text"
+              aria-label={widget.label}
+              className="imgui-text-input"
+              value={val}
+              placeholder={widget.props.hint ?? ''}
+              readOnly={isEdit}
+              disabled={isDisabled}
+              maxLength={widget.props.maxLength ?? 256}
+              onClick={(e) => {
+                if (!isEdit) e.stopPropagation();
+              }}
+              onChange={(e) => {
+                if (isEdit) return;
+                const nextVal = e.target.value;
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  strings: { ...prev.strings, [widget.id]: nextVal },
+                }));
+              }}
+            />
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'InputTextMultiline': {
+        const val = isEdit
+          ? (widget.props.inputValue ?? '')
+          : getRuntimeString(runtime, widget, widget.props.inputValue ?? '');
+        const h = widget.props.size?.y ?? 72;
+        return (
+          <div className="imgui-control-row imgui-control-row-top">
+            <textarea
+              aria-label={widget.label}
+              className="imgui-text-input imgui-textarea"
+              style={{ height: h > 0 ? `${h}px` : '72px' }}
+              value={val}
+              readOnly={isEdit}
+              disabled={isDisabled}
+              onClick={(e) => {
+                if (!isEdit) e.stopPropagation();
+              }}
+              onChange={(e) => {
+                if (isEdit) return;
+                const nextVal = e.target.value;
+                onUpdateRuntime((prev) => ({
+                  ...prev,
+                  strings: { ...prev.strings, [widget.id]: nextVal },
+                }));
+              }}
+            />
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'Combo': {
+        const items = widget.props.items && widget.props.items.length > 0 ? widget.props.items : ['Item 0'];
+        const rawIdx = isEdit
+          ? (widget.props.selectedIndex ?? 0)
+          : getRuntimeComboIndex(runtime, widget, widget.props.selectedIndex ?? 0);
+        const safeIdx = Math.min(items.length - 1, Math.max(0, rawIdx));
+        return (
+          <div className="imgui-control-row">
+            <div className="imgui-combo-wrap">
+              <select
+                aria-label={widget.label}
+                className="imgui-combo-select"
+                value={safeIdx}
+                disabled={isDisabled || isEdit}
+                onClick={(e) => {
+                  if (!isEdit) e.stopPropagation();
+                }}
+                onChange={(e) => {
+                  if (isEdit) return;
+                  const idx = Number(e.target.value);
+                  onUpdateRuntime((prev) => ({
+                    ...prev,
+                    comboIndices: { ...prev.comboIndices, [widget.id]: idx },
+                  }));
+                }}
+              >
+                {items.map((opt, idx) => (
+                  <option key={`${opt}_${idx}`} value={idx}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+              <span className="imgui-combo-arrow" aria-hidden="true">
+                ▾
+              </span>
+            </div>
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'ColorEdit4': {
+        const fallbackColor: RgbaColor = widget.props.color ?? { r: 0.26, g: 0.59, b: 0.98, a: 1 };
+        const color = isEdit ? fallbackColor : getRuntimeColor(runtime, widget, fallbackColor);
+        return (
+          <div className="imgui-control-row">
+            <div className="imgui-color-edit-group">
+              <span className="imgui-color-cell tabular-nums">R:{Math.round(color.r * 255)}</span>
+              <span className="imgui-color-cell tabular-nums">G:{Math.round(color.g * 255)}</span>
+              <span className="imgui-color-cell tabular-nums">B:{Math.round(color.b * 255)}</span>
+              <span className="imgui-color-cell tabular-nums">A:{Math.round(color.a * 255)}</span>
+              <label
+                className="imgui-color-swatch"
+                title={`RGBA(${Math.round(color.r * 255)}, ${Math.round(color.g * 255)}, ${Math.round(color.b * 255)}, ${Math.round(color.a * 255)})`}
+              >
+                <span
+                  className="imgui-color-swatch-fill"
+                  style={{ backgroundColor: rgbaToCss(color) }}
+                  aria-hidden="true"
+                />
+                <input
+                  type="color"
+                  aria-label={`${widget.label} color`}
+                  className="imgui-sr-input"
+                  value={rgbaToHex(color)}
+                  disabled={isDisabled || isEdit}
+                  onChange={(e) => {
+                    if (isEdit) return;
+                    const next = hexToRgba(e.target.value, color.a);
+                    onUpdateRuntime((prev) => ({
+                      ...prev,
+                      colors: { ...prev.colors, [widget.id]: next },
+                    }));
+                  }}
+                />
+              </label>
+            </div>
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'ProgressBar': {
+        const fraction = Math.min(1, Math.max(0, widget.props.fraction ?? 0.5));
+        const overlay = widget.props.overlay ?? `${Math.round(fraction * 100)}%`;
+        return (
+          <div className="imgui-progress-bar" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="imgui-progress-fill" style={{ width: `${fraction * 100}%` }} />
+            <span className="imgui-progress-text tabular-nums">{overlay}</span>
+          </div>
+        );
+      }
+
+      case 'PlotLines': {
+        const values = widget.props.plotValues && widget.props.plotValues.length > 1
+          ? widget.props.plotValues
+          : [0.2, 0.5, 0.4, 0.8, 0.6];
+        const min = widget.props.scaleMin ?? Math.min(...values);
+        const max = widget.props.scaleMax ?? Math.max(...values);
+        const range = max > min ? max - min : 1;
+        const h = widget.props.size?.y ?? 56;
+        const points = values
+          .map((v, idx) => {
+            const x = (idx / (values.length - 1)) * 100;
+            const y = 100 - ((Math.min(max, Math.max(min, v)) - min) / range) * 86 - 7;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ');
+
+        return (
+          <div className="imgui-control-row imgui-control-row-top">
+            <div className="imgui-plot-box" style={{ height: `${Math.max(32, h)}px` }}>
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="imgui-plot-svg">
+                <polyline points={points} fill="none" stroke="var(--imgui-col-plot-lines)" strokeWidth="2.2" vectorEffect="non-scaling-stroke" />
+              </svg>
+              {widget.props.overlay && (
+                <span className="imgui-plot-overlay">{widget.props.overlay}</span>
+              )}
+            </div>
+            <span className="imgui-inline-label">{widget.label}</span>
+          </div>
+        );
+      }
+
+      case 'Selectable': {
+        const selected = isEdit
+          ? Boolean(widget.props.checked)
+          : getRuntimeBool(runtime, widget, Boolean(widget.props.checked));
+        return (
+          <button
+            type="button"
+            className={`imgui-selectable ${selected ? 'imgui-selectable-active' : ''}`}
+            disabled={isDisabled}
+            onClick={(e) => {
+              if (isEdit) return;
+              e.stopPropagation();
+              onUpdateRuntime((prev) => ({
+                ...prev,
+                booleans: { ...prev.booleans, [widget.id]: !selected },
+              }));
+            }}
+          >
+            {widget.label}
+          </button>
+        );
+      }
+
+      case 'Separator':
+        return <hr className="imgui-separator" />;
+
+      case 'Spacing':
+        return <div className="imgui-spacing" aria-hidden="true" />;
+
+      case 'Dummy': {
+        const w = widget.props.size?.x ?? 0;
+        const h = widget.props.size?.y ?? 8;
+        return (
+          <div
+            className={`imgui-dummy ${isEdit ? 'imgui-dummy-edit' : ''}`}
+            style={{ width: w > 0 ? `${w}px` : '100%', height: `${Math.max(4, h)}px` }}
+          >
+            {isEdit && <span>Dummy {w}×{h}</span>}
+          </div>
+        );
+      }
+
+      case 'SameLine':
+        return isEdit ? <div className="imgui-sameline-marker">SameLine()</div> : null;
+    }
+  };
+
+  return (
+    <div
+      className={wrapperClass}
+      data-imgui-node-id={widget.id}
+      data-imgui-node-type={widget.type}
+      onClick={handleWrapperClick}
+    >
+      {renderContent()}
+      {isSelected && (
+        <span className="imgui-selection-tag" aria-hidden="true">
+          {widget.type}
+        </span>
+      )}
+    </div>
+  );
+};

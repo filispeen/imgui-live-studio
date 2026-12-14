@@ -1,0 +1,150 @@
+/* ============================================================================
+   ImGui Live Studio — 3-Tier Design Token System
+   Strictly isolated from Dear ImGui runtime CSS variables (--imgui-*).
+   ============================================================================ */
+
+/* Tier 1: Global Raw Tokens */
+:root {
+  --global-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --global-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 4px Spacing Scale */
+  --global-space-2xs: 2px;
+  --global-space-xs: 4px;
+  --global-space-sm: 8px;
+  --global-space-md: 16px;
+  --global-space-lg: 24px;
+  --global-space-xl: 32px;
+
+  /* Radii */
+  --global-radius-xs: 3px;
+  --global-radius-sm: 5px;
+  --global-radius-md: 8px;
+
+  /* Type Scale */
+  --global-text-2xs: 11px;
+  --global-text-xs: 12px;
+  --global-text-sm: 13px;
+  --global-text-base: 14px;
+  --global-text-md: 16px;
+  --global-text-lg: 20px;
+
+  /* Motion */
+  --global-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --global-duration-fast: 120ms;
+  --global-duration-base: 180ms;
+
+  /* Component Tokens (Tier 3) */
+  --toolbar-height: 48px;
+  --sidebar-left-width: 272px;
+  --sidebar-right-width: 316px;
+  --inspector-row-height: 28px;
+  --code-drawer-height: 224px;
+}
+
+/* Tier 2: Semantic Tokens — Dark Theme (Default IDE Mode) */
+:root,
+:root.dark {
+  color-scheme: dark;
+
+  --studio-bg-canvas: #121418;
+  --studio-surface-1: #1a1d23;
+  --studio-surface-2: #22262e;
+  --studio-surface-3: #2b303a;
+
+  --studio-text-primary: #e0e4eb;
+  --studio-text-secondary: #9ba3b0;
+  --studio-text-muted: #768090;
+
+  --studio-border-subtle: rgba(255, 255, 255, 0.08);
+  --studio-border-strong: rgba(255, 255, 255, 0.16);
+  --studio-grid-dot: rgba(255, 255, 255, 0.09);
+
+  /* Desaturated IDE accent for eye comfort */
+  --studio-accent-primary: #4b8fe2;
+  --studio-accent-hover: #5c9ce9;
+  --studio-accent-subtle: rgba(75, 143, 226, 0.16);
+  --studio-accent-fg: #f5f8fc;
+
+  /* Semantic roles (bg / fg / border) */
+  --studio-success-bg: rgba(46, 160, 96, 0.14);
+  --studio-success-fg: #58c987;
+  --studio-success-border: rgba(88, 201, 135, 0.35);
+
+  --studio-warning-bg: rgba(217, 152, 46, 0.14);
+  --studio-warning-fg: #e6b355;
+  --studio-warning-border: rgba(230, 179, 85, 0.35);
+
+  --studio-error-bg: rgba(217, 79, 79, 0.14);
+  --studio-error-fg: #f08080;
+  --studio-error-border: rgba(240, 128, 128, 0.38);
+
+  --studio-info-bg: rgba(75, 143, 226, 0.14);
+  --studio-info-fg: #7cb3f2;
+  --studio-info-border: rgba(124, 179, 242, 0.35);
+
+  --studio-scrim: rgba(8, 10, 14, 0.68);
+  --studio-selection-ring: #5a9ef0;
+  --studio-selection-bg: rgba(90, 158, 240, 0.14);
+
+  /* Code Syntax Highlighting (Dark) */
+  --code-keyword: #c586c0;
+  --code-type: #4ec9b0;
+  --code-func: #dcdcaa;
+  --code-string: #ce9178;
+  --code-number: #b5cea8;
+  --code-comment: #7a8696;
+  --code-preproc: #569cd6;
+}
+
+/* Tier 2: Semantic Tokens — Light Theme Override */
+:root.light {
+  color-scheme: light;
+
+  --studio-bg-canvas: #e9edf3;
+  --studio-surface-1: #f7f8fa;
+  --studio-surface-2: #ffffff;
+  --studio-surface-3: #eaeef4;
+
+  --studio-text-primary: #171b24;
+  --studio-text-secondary: #4a5464;
+  --studio-text-muted: #697485;
+
+  --studio-border-subtle: rgba(18, 24, 38, 0.1);
+  --studio-border-strong: rgba(18, 24, 38, 0.2);
+  --studio-grid-dot: rgba(18, 24, 38, 0.13);
+
+  --studio-accent-primary: #2563c4;
+  --studio-accent-hover: #1d53a8;
+  --studio-accent-subtle: rgba(37, 99, 196, 0.12);
+  --studio-accent-fg: #ffffff;
+
+  --studio-success-bg: rgba(22, 138, 76, 0.1);
+  --studio-success-fg: #157342;
+  --studio-success-border: rgba(21, 115, 66, 0.3);
+
+  --studio-warning-bg: rgba(180, 112, 12, 0.1);
+  --studio-warning-fg: #9a5d07;
+  --studio-warning-border: rgba(154, 93, 7, 0.3);
+
+  --studio-error-bg: rgba(196, 48, 48, 0.1);
+  --studio-error-fg: #b42323;
+  --studio-error-border: rgba(180, 35, 35, 0.32);
+
+  --studio-info-bg: rgba(37, 99, 196, 0.1);
+  --studio-info-fg: #1f56ad;
+  --studio-info-border: rgba(31, 86, 173, 0.3);
+
+  --studio-scrim: rgba(15, 20, 30, 0.45);
+  --studio-selection-ring: #2563c4;
+  --studio-selection-bg: rgba(37, 99, 196, 0.12);
+
+  /* Code Syntax Highlighting (Light) */
+  --code-keyword: #8b2f87;
+  --code-type: #0f766e;
+  --code-func: #7c5800;
+  --code-string: #a3321d;
+  --code-number: #1f6d43;
+  --code-comment: #667385;
+  --code-preproc: #1d4ed8;
+}
