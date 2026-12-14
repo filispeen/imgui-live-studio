@@ -573,12 +573,7 @@ async fn handle_tools_call(state: McpRouterState, id: Value, params: Value) -> R
             }
         } else {
             let Some(code_str) = arguments.get("code").and_then(Value::as_str) else {
-                return json_rpc_err(
-                    id,
-                    -32602,
-                    "Invalid params: 'code' must be a string.",
-                    None,
-                );
+                return json_rpc_err(id, -32602, "Invalid params: 'code' must be a string.", None);
             };
             if code_str.trim().is_empty() {
                 return json_rpc_err(
@@ -696,7 +691,10 @@ async fn handle_tools_call(state: McpRouterState, id: Value, params: Value) -> R
                 return json_rpc_err(
                     id,
                     -32000,
-                    format!("Failed to write exported file ({}): {}", err.code, err.message),
+                    format!(
+                        "Failed to write exported file ({}): {}",
+                        err.code, err.message
+                    ),
                     None,
                 );
             }
@@ -979,10 +977,9 @@ mod tests {
 
             let res = app.clone().oneshot(req).await.unwrap();
             assert_eq!(res.status(), StatusCode::OK);
-            let body: Value = serde_json::from_slice(
-                &res.into_body().collect().await.unwrap().to_bytes(),
-            )
-            .unwrap();
+            let body: Value =
+                serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
             assert_eq!(body["error"]["code"], -32602);
         }
     }
