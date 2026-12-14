@@ -11,6 +11,7 @@ import {
   Sun,
   Undo2,
 } from 'lucide-react';
+import type { McpServerStatus } from '../mcp/bridgeClient';
 import type { CanvasMode } from '../model/types';
 import type { StudioTheme } from '../storage/persistence';
 
@@ -22,6 +23,8 @@ export interface TopToolbarProps {
   undoCount: number;
   redoCount: number;
   studioTheme: StudioTheme;
+  mcpStatus?: McpServerStatus | null;
+  onCopyMcpUrl?: () => void;
   onProjectNameChange: (name: string) => void;
   onModeChange: (mode: CanvasMode) => void;
   onUndo: () => void;
@@ -41,6 +44,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   undoCount,
   redoCount,
   studioTheme,
+  mcpStatus = null,
+  onCopyMcpUrl,
   onProjectNameChange,
   onModeChange,
   onUndo,
@@ -144,6 +149,35 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Right: Secondary utilities + single Primary CTA */}
       <div className="flex items-center gap-2 shrink-0">
+        {mcpStatus && (
+          <button
+            type="button"
+            onClick={onCopyMcpUrl}
+            aria-label={
+              mcpStatus.active
+                ? `MCP server active on port ${mcpStatus.port}. Click to copy ${mcpStatus.url}`
+                : `MCP server unavailable on port ${mcpStatus.port}. ${mcpStatus.error ?? ''}`
+            }
+            title={
+              mcpStatus.active
+                ? `Click to copy ${mcpStatus.url}`
+                : mcpStatus.error ?? `Port ${mcpStatus.port} conflict. Set IMGUI_STUDIO_MCP_PORT.`
+            }
+            className="studio-secondary-btn h-8 px-2.5 text-xs font-mono-tabular flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{
+                backgroundColor: mcpStatus.active
+                  ? 'var(--studio-success-fg)'
+                  : 'var(--studio-error-fg)',
+              }}
+            />
+            <span>{mcpStatus.active ? `MCP :${mcpStatus.port}` : `MCP :${mcpStatus.port} err`}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenTemplates}

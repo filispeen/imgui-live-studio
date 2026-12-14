@@ -25,8 +25,13 @@ import {
   saveProjectToStorage,
   saveStudioTheme,
   type StudioTheme,
-  triggerTextDownload,
 } from './storage/persistence';
+import {
+  fetchMcpServerStatus,
+  type McpServerStatus,
+  subscribeToMcpBridge,
+} from './mcp/bridgeClient';
+import { isTauriRuntime, saveCppFile, saveJsonFile } from './platform/runtime';
 import { createHistoryState, historyReducer } from './store/projectStore';
 import { buildDebugTelemetryTemplate, type ProjectTemplate } from './templates/presets';
 
@@ -68,6 +73,10 @@ export default function App() {
   const [jsonDialogOpen, setJsonDialogOpen] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+
+  const projectRef = useRef<ProjectState>(project);
+  projectRef.current = project;
 
   const toastTimerRef = useRef<number | null>(null);
 
@@ -90,6 +99,60 @@ export default function App() {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, [showToast]);
+
+  // Connect local MCP bridge and fetch server status when running in Tauri desktop runtime
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    fetchMcpServerStatus()
+      .then((status) => {
+        if (!disposed && status) {
+          setMcpStatus(status);
+          if (!status.active && status.error) {
+            showToast(status.error, 'warning');
+          }
+        }
+      })
+      .catch(() => {
+        if (!disposed) {
+          setMcpStatus({
+            active: false,
+            port: 4317,
+            url: 'http://127.0.0.1:4317/mcp',
+            healthUrl: 'http://127.0.0.1:4317/health',
+            error: 'Unable to query local MCP server status.',
+          });
+        }
+      });
+
+    subscribeToMcpBridge(
+      () => projectRef.current,
+      dispatch,
+      () => setRuntime(createEmptyRuntimeState()),
+    )
+      .then((cleanup) => {
+        if (disposed) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      })
+      .catch(() => {
+        // Ignore event subscription errors outside desktop runtime
+      });
+
+    return () => {
+      disposed = true;
+      if (unlisten) {
+        unlisten();
       }
     };
   }, [showToast]);
@@ -187,17 +250,45 @@ export default function App() {
     [project, cppOptions],
   );
 
-  const handleDownloadCpp = useCallback(() => {
+  const handleDownloadCpp = useCallback(async () => {
     const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_ui';
-    triggerTextDownload(`${safeName}.cpp`, generatedCpp, 'text/x-c++src;charset=utf-8');
-    showToast(`Downloaded ${safeName}.cpp`, 'success');
+    const outcome = await saveCppFile(`${safeName}.cpp`, generatedCpp);
+    if (outcome.status === 'saved') {
+      showToast(
+        outcome.native ? `Saved C++ file to ${outcome.target}` : `Downloaded ${outcome.target}`,
+        'success',
+      );
+    } else if (outcome.status === 'error') {
+      showToast(outcome.message, 'warning');
+    }
   }, [generatedCpp, project.name, showToast]);
 
-  const handleDownloadJson = useCallback(() => {
+  const handleDownloadJson = useCallback(async () => {
     const safeName = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'imgui_project';
-    triggerTextDownload(`${safeName}.json`, exportProjectJsonString(project), 'application/json;charset=utf-8');
-    showToast(`Downloaded ${safeName}.json`, 'success');
+    const outcome = await saveJsonFile(`${safeName}.json`, exportProjectJsonString(project));
+    if (outcome.status === 'saved') {
+      showToast(
+        outcome.native ? `Saved project JSON to ${outcome.target}` : `Downloaded ${outcome.target}`,
+        'success',
+      );
+    } else if (outcome.status === 'error') {
+      showToast(outcome.message, 'warning');
+    }
   }, [project, showToast]);
+
+  const handleCopyMcpUrl = useCallback(async () => {
+    if (!mcpStatus) return;
+    if (!mcpStatus.active && mcpStatus.error) {
+      showToast(mcpStatus.error, 'warning');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(mcpStatus.url);
+      showToast(`Copied MCP URL: ${mcpStatus.url}`, 'success');
+    } catch {
+      showToast(`MCP URL: ${mcpStatus.url}`, 'info');
+    }
+  }, [mcpStatus, showToast]);
 
   const handleLoadTemplate = useCallback(
     (tpl: ProjectTemplate) => {
@@ -210,7 +301,7 @@ export default function App() {
 
   const handleExportPrimaryCta = useCallback(() => {
     setCodeDrawerOpen(true);
-    handleDownloadCpp();
+    void handleDownloadCpp();
   }, [handleDownloadCpp]);
 
   return (
@@ -248,6 +339,8 @@ export default function App() {
         undoCount={history.past.length}
         redoCount={history.future.length}
         studioTheme={studioTheme}
+        mcpStatus={mcpStatus}
+        onCopyMcpUrl={handleCopyMcpUrl}
         onProjectNameChange={(name) => dispatch({ type: 'SET_PROJECT_NAME', name })}
         onModeChange={(mode) => dispatch({ type: 'UPDATE_VIEWPORT', patch: { mode } })}
         onUndo={() => dispatch({ type: 'UNDO' })}

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Copy, Download, Upload, X } from 'lucide-react';
 import type { ProjectState, ValidationError } from '../model/types';
 import { parseAndValidateProjectJson } from '../model/validation';
+import { isTauriRuntime, openNativeJsonFile } from '../platform/runtime';
 import { exportProjectJsonString } from '../storage/persistence';
 import { PROJECT_TEMPLATES, type ProjectTemplate } from '../templates/presets';
 
@@ -195,6 +196,19 @@ export const JsonProjectDialog: React.FC<JsonProjectDialogProps> = ({
     reader.readAsText(file);
   };
 
+  const handleNativeFilePick = async () => {
+    const outcome = await openNativeJsonFile();
+    if (outcome.status === 'opened') {
+      setImportText(outcome.content);
+      setErrors([]);
+      onNotify(`Loaded ${outcome.path}`);
+    } else if (outcome.status === 'error') {
+      setErrors([{ path: '$', message: outcome.message }]);
+    }
+  };
+
+  const nativeDesktop = isTauriRuntime();
+
   return (
     <NativeDialogShell
       open={open}
@@ -260,7 +274,7 @@ export const JsonProjectDialog: React.FC<JsonProjectDialogProps> = ({
               className="studio-primary-btn h-8 px-3.5 text-xs flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download .json</span>
+              <span>{nativeDesktop ? 'Save .json' : 'Download .json'}</span>
             </button>
           </div>
         </div>
@@ -270,16 +284,27 @@ export const JsonProjectDialog: React.FC<JsonProjectDialogProps> = ({
             <label htmlFor="json-import-area" className="text-xs" style={{ color: 'var(--studio-text-secondary)' }}>
               Paste project JSON or choose a `.json` file:
             </label>
-            <label className="studio-secondary-btn h-7 px-2.5 text-xs inline-flex items-center gap-1.5 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Load File</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                className="sr-only"
-                onChange={handleFileUpload}
-              />
-            </label>
+            {nativeDesktop ? (
+              <button
+                type="button"
+                onClick={handleNativeFilePick}
+                className="studio-secondary-btn h-7 px-2.5 text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Load File</span>
+              </button>
+            ) : (
+              <label className="studio-secondary-btn h-7 px-2.5 text-xs inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Load File</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={handleFileUpload}
+                />
+              </label>
+            )}
           </div>
 
           <textarea
