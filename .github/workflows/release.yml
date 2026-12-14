@@ -86,6 +86,11 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Set Rust and Tauri version from git tag
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: node scripts/set-tauri-version.mjs
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 

@@ -56,6 +56,11 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Set temporary SemVer for Rust CI checks
+        env:
+          RELEASE_VERSION: 0.0.0-ci
+        run: node scripts/set-tauri-version.mjs
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

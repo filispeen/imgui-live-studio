@@ -1,6 +1,6 @@
 [package]
 name = "imgui-live-studio"
-version = "0.1.0"
+version = "REPLACE_ME"
 description = "Desktop client for ImGui Live Studio with an embedded local MCP server"
 authors = ["ImGui Live Studio"]
 edition = "2021"
