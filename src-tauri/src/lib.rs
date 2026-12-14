@@ -2,8 +2,8 @@ pub mod files;
 pub mod mcp;
 
 use files::{
-    is_globally_allowed_extension, normalize_extension, read_validated_json_file,
-    write_validated_text_file, FileOpError,
+    is_globally_allowed_extension, normalize_extension, read_validated_cpp_file,
+    read_validated_json_file, write_validated_text_file, FileOpError, CPP_SOURCE_EXTENSIONS,
 };
 use mcp::{start_mcp_server, McpRuntimeState};
 use serde::{Deserialize, Serialize};
@@ -151,6 +151,45 @@ async fn open_json_file(app: tauri::AppHandle) -> Result<OpenFileResponse, FileO
     })
 }
 
+#[tauri::command]
+async fn open_cpp_file(app: tauri::AppHandle) -> Result<OpenFileResponse, FileOpError> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("C++ Source / Header", CPP_SOURCE_EXTENSIONS)
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| {
+        FileOpError::new(
+            "DIALOG_ERROR",
+            format!("Open C++ file dialog task failed: {err}"),
+        )
+    })?;
+
+    let Some(file_path) = picked else {
+        return Ok(OpenFileResponse {
+            cancelled: true,
+            path: None,
+            content: None,
+        });
+    };
+
+    let raw_path = file_path.into_path().map_err(|err| {
+        FileOpError::new(
+            "INVALID_PATH",
+            format!("Selected item is not a local file path: {err}"),
+        )
+    })?;
+
+    let content = read_validated_cpp_file(&raw_path)?;
+    Ok(OpenFileResponse {
+        cancelled: false,
+        path: Some(raw_path.display().to_string()),
+        content: Some(content),
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_result = tauri::Builder::default()
@@ -164,6 +203,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_text_file,
             open_json_file,
+            open_cpp_file,
             mcp::get_mcp_status,
             mcp::mcp_respond
         ])
@@ -204,6 +244,12 @@ mod tests {
     fn appends_fallback_extension_when_missing() {
         let path = ensure_default_extension(PathBuf::from("panel"), Some("cpp"));
         assert_eq!(path, PathBuf::from("panel.cpp"));
+
+        let rust_path = ensure_default_extension(PathBuf::from("panel"), Some("rs"));
+        assert_eq!(rust_path, PathBuf::from("panel.rs"));
+
+        let py_path = ensure_default_extension(PathBuf::from("panel"), Some("py"));
+        assert_eq!(py_path, PathBuf::from("panel.py"));
 
         let kept = ensure_default_extension(PathBuf::from("panel.h"), Some("cpp"));
         assert_eq!(kept, PathBuf::from("panel.h"));

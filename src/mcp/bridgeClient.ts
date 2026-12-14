@@ -1,8 +1,12 @@
 import {
-  type CppGeneratorOptions,
-  DEFAULT_CPP_OPTIONS,
-  generateCppCode,
-} from '../codegen/cppGenerator';
+  type CodeGeneratorOptions,
+  DEFAULT_CODE_OPTIONS,
+  EXPORT_LANGUAGES,
+  type ExportLanguage,
+  generateCode,
+  getExportLanguageMeta,
+} from '../codegen';
+import { importImGuiCpp } from '../importer';
 import {
   canAcceptChild,
   CONTAINER_TYPES,
@@ -23,7 +27,7 @@ import {
   type Vec2,
 } from '../model/types';
 import { parseAndValidateProjectJson, validateProjectState } from '../model/validation';
-import { invokeTauriCommand, isTauriRuntime } from '../platform/runtime';
+import { invokeTauriCommand, isTauriRuntime, listenTauriEvent } from '../platform/runtime';
 import {
   createHistoryState,
   historyReducer,
@@ -68,6 +72,9 @@ const VALID_PRESETS: readonly ImGuiStylePresetId[] = [
   'Nordic',
 ];
 const VALID_COLOR_SLOTS: ReadonlySet<string> = new Set(IMGUI_COLOR_SLOTS);
+const VALID_EXPORT_LANGUAGES: ReadonlySet<string> = new Set(
+  EXPORT_LANGUAGES.map((item) => item.id),
+);
 
 type NumericStyleKey =
   | 'alpha'
@@ -397,6 +404,50 @@ function parseWidgetPropsPatch(value: unknown): Partial<ImGuiWidgetProps> {
     if (typeof value.fullWidth !== 'boolean') throw new Error('props.fullWidth must be a boolean.');
     patch.fullWidth = value.fullWidth;
   }
+  if ('shortcut' in value) {
+    if (typeof value.shortcut !== 'string') throw new Error('props.shortcut must be a string.');
+    patch.shortcut = value.shortcut;
+  }
+  if ('selected' in value) {
+    if (typeof value.selected !== 'boolean') throw new Error('props.selected must be a boolean.');
+    patch.selected = value.selected;
+  }
+  if ('enabled' in value) {
+    if (typeof value.enabled !== 'boolean') throw new Error('props.enabled must be a boolean.');
+    patch.enabled = value.enabled;
+  }
+  if ('openByDefault' in value) {
+    if (typeof value.openByDefault !== 'boolean') {
+      throw new Error('props.openByDefault must be a boolean.');
+    }
+    patch.openByDefault = value.openByDefault;
+  }
+  if ('textureId' in value) {
+    if (typeof value.textureId !== 'string') throw new Error('props.textureId must be a string.');
+    patch.textureId = value.textureId;
+  }
+  if ('width' in value) {
+    if (!isFiniteNumber(value.width) || value.width < 1) {
+      throw new Error('props.width must be a finite number >= 1.');
+    }
+    patch.width = value.width;
+  }
+  if ('height' in value) {
+    if (!isFiniteNumber(value.height) || value.height < 1) {
+      throw new Error('props.height must be a finite number >= 1.');
+    }
+    patch.height = value.height;
+  }
+  if ('uv0' in value) {
+    patch.uv0 = parseVec2(value.uv0, 'props.uv0');
+  }
+  if ('uv1' in value) {
+    patch.uv1 = parseVec2(value.uv1, 'props.uv1');
+  }
+  if ('code' in value) {
+    if (typeof value.code !== 'string') throw new Error('props.code must be a string.');
+    patch.code = value.code;
+  }
   return patch;
 }
 
@@ -433,10 +484,15 @@ function handleListCapabilities() {
       containerTypes,
       rules: [
         'Window nodes are top-level roots only and cannot be nested inside another node.',
-        'TabBar accepts only TabItem direct children.',
+        'PopupModal can live at the top-level root or directly inside a Window.',
+        'MenuBar can be placed inside Window, Child, or PopupModal and accepts Menu (and CustomCode) children.',
+        'Menu can be placed inside MenuBar or another Menu and accepts MenuItem, Menu, Separator (and CustomCode) children.',
+        'MenuItem can only be placed directly inside a Menu.',
+        'TabBar accepts TabItem (and CustomCode) direct children.',
         'TabItem can only be placed directly inside a TabBar.',
-        'Other containers (Window, CollapsingHeader, TreeNode, Child, Group, TabItem, Table) accept any widget or container except Window and TabItem.',
-        'Leaf widgets and layout primitives cannot have children.',
+        'CustomCode is allowed inside any container.',
+        'Other containers (Window, CollapsingHeader, TreeNode, Child, Group, TabItem, Table, PopupModal) accept general widgets and containers except Window, TabItem, Menu, and MenuItem (and PopupModal only nests directly inside Window).',
+        'Leaf widgets, Image, CustomCode, and layout primitives cannot have children.',
       ],
     },
     stylePresets: [...VALID_PRESETS],
@@ -446,6 +502,13 @@ function handleListCapabilities() {
       name: tpl.name,
       description: tpl.description,
       stylePreset: tpl.stylePreset,
+    })),
+    exportTargets: EXPORT_LANGUAGES.map((lang) => ({
+      id: lang.id,
+      label: lang.label,
+      shortLabel: lang.shortLabel,
+      extension: lang.extension,
+      fileExtensions: [...lang.fileExtensions],
     })),
   };
 }
@@ -530,7 +593,23 @@ function applySingleTreeMutation(
             'Invalid nesting: "TabItem" requires an existing TabBar parent container.',
           );
         }
-      } else if (project.rootWindowIds.length === 0) {
+      } else if (typedNodeType === 'Menu') {
+        const hasMenuContainer = Object.values(project.nodes).some(
+          (node) => node.type === 'MenuBar' || node.type === 'Menu',
+        );
+        if (!hasMenuContainer) {
+          throw new Error(
+            'Invalid nesting: "Menu" requires an existing MenuBar or Menu parent container.',
+          );
+        }
+      } else if (typedNodeType === 'MenuItem') {
+        const hasMenu = Object.values(project.nodes).some((node) => node.type === 'Menu');
+        if (!hasMenu) {
+          throw new Error(
+            'Invalid nesting: "MenuItem" requires an existing Menu parent container.',
+          );
+        }
+      } else if (typedNodeType !== 'PopupModal' && project.rootWindowIds.length === 0) {
         throw new Error('Cannot add widget because the project has no root Window.');
       }
 
@@ -857,28 +936,102 @@ function handleSetStyle(args: Record<string, unknown>, ctx: McpToolExecutionCont
   };
 }
 
-function handleExportCpp(args: Record<string, unknown>, ctx: McpToolExecutionContext) {
-  const options: CppGeneratorOptions = {
+function parseCodeGeneratorOptions(args: Record<string, unknown>): CodeGeneratorOptions {
+  return {
     includeHeaders:
-      typeof args.headers === 'boolean' ? args.headers : DEFAULT_CPP_OPTIONS.includeHeaders,
+      typeof args.headers === 'boolean' ? args.headers : DEFAULT_CODE_OPTIONS.includeHeaders,
     includeState:
-      typeof args.state === 'boolean' ? args.state : DEFAULT_CPP_OPTIONS.includeState,
+      typeof args.state === 'boolean' ? args.state : DEFAULT_CODE_OPTIONS.includeState,
     includeStyle:
-      typeof args.style === 'boolean' ? args.style : DEFAULT_CPP_OPTIONS.includeStyle,
+      typeof args.style === 'boolean' ? args.style : DEFAULT_CODE_OPTIONS.includeStyle,
     includeAllStyleFields:
       typeof args.fullStyle === 'boolean'
         ? args.fullStyle
-        : DEFAULT_CPP_OPTIONS.includeAllStyleFields,
+        : DEFAULT_CODE_OPTIONS.includeAllStyleFields,
     includeRenderFn:
-      typeof args.renderUi === 'boolean' ? args.renderUi : DEFAULT_CPP_OPTIONS.includeRenderFn,
+      typeof args.renderUi === 'boolean' ? args.renderUi : DEFAULT_CODE_OPTIONS.includeRenderFn,
   };
+}
 
+function handleExportCode(
+  args: Record<string, unknown>,
+  ctx: McpToolExecutionContext,
+  forcedLanguage?: ExportLanguage,
+) {
+  let language: ExportLanguage;
+  if (forcedLanguage) {
+    language = forcedLanguage;
+  } else if (args.language === undefined || args.language === null) {
+    language = 'cpp';
+  } else if (
+    typeof args.language === 'string' &&
+    VALID_EXPORT_LANGUAGES.has(args.language)
+  ) {
+    language = args.language as ExportLanguage;
+  } else {
+    throw new Error(
+      `Invalid language "${String(args.language)}". Valid export targets: ${EXPORT_LANGUAGES.map((l) => l.id).join(', ')}.`,
+    );
+  }
+
+  const options = parseCodeGeneratorOptions(args);
   const project = ctx.getProject();
-  const code = generateCppCode(project, options);
+  const meta = getExportLanguageMeta(language);
+  const code = generateCode(project, language, options);
+
   return {
+    language,
+    extension: meta.extension,
     projectName: project.name,
     options,
     code,
+  };
+}
+
+function handleImportCpp(args: Record<string, unknown>, ctx: McpToolExecutionContext) {
+  if (typeof args.code !== 'string') {
+    throw new Error('Missing required "code" string parameter for imgui_import_cpp.');
+  }
+
+  let mode: 'replace' | 'append' = 'replace';
+  if (args.mode !== undefined && args.mode !== null) {
+    if (args.mode !== 'replace' && args.mode !== 'append') {
+      throw new Error(
+        `Invalid import mode "${String(args.mode)}". Expected "replace" or "append".`,
+      );
+    }
+    mode = args.mode;
+  }
+
+  let applyStyle: boolean;
+  if (args.applyStyle !== undefined && args.applyStyle !== null) {
+    if (typeof args.applyStyle !== 'boolean') {
+      throw new Error('Field "applyStyle" must be a boolean.');
+    }
+    applyStyle = args.applyStyle;
+  } else {
+    applyStyle = mode === 'replace';
+  }
+
+  const parsed = importImGuiCpp(args.code);
+  if (!parsed.ok) {
+    throw new Error(`${parsed.error.code}: ${parsed.error.message}`);
+  }
+
+  ctx.dispatch({
+    type: mode === 'replace' ? 'IMPORT_CPP_REPLACE' : 'IMPORT_CPP_APPEND',
+    project: parsed.project,
+    applyStyle,
+  });
+  ctx.resetRuntime();
+
+  return {
+    imported: true,
+    mode,
+    applyStyle,
+    summary: summarizeProject(ctx.getProject()),
+    stats: parsed.stats,
+    warnings: parsed.warnings,
   };
 }
 
@@ -931,7 +1084,11 @@ export function executeMcpTool(
     case 'imgui_set_style':
       return handleSetStyle(args, ctx);
     case 'imgui_export_cpp':
-      return handleExportCpp(args, ctx);
+      return handleExportCode(args, ctx, 'cpp');
+    case 'imgui_export_code':
+      return handleExportCode(args, ctx);
+    case 'imgui_import_cpp':
+      return handleImportCpp(args, ctx);
     case 'imgui_load_json':
       return handleLoadJson(args, ctx);
     default:
@@ -989,9 +1146,7 @@ export async function subscribeToMcpBridge(
     return () => {};
   }
 
-  const eventApi = await import('@tauri-apps/api/event');
-  const unlisten = await eventApi.listen<McpRequestEventPayload>('mcp:request', async (event) => {
-    const payload = event.payload;
+  return listenTauriEvent<McpRequestEventPayload>('mcp:request', async (payload) => {
     const requestId = payload?.requestId;
     if (typeof requestId !== 'string' || requestId.length === 0) {
       return;
@@ -1023,6 +1178,4 @@ export async function subscribeToMcpBridge(
       // Ignore IPC reply errors if the backend already timed out or exited
     }
   });
-
-  return unlisten;
 }

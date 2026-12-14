@@ -32,7 +32,7 @@ function createHarness(initial: ProjectState = createEmptyProjectState('Test Stu
   };
 }
 
-test('imgui_list_capabilities returns all 35 widgets, 5 presets, 44 colors, and 4 templates', () => {
+test('imgui_list_capabilities returns all 35 widgets, 5 presets, 44 colors, 4 templates, and 3 exportTargets', () => {
   const h = createHarness();
   const result = h.runTool('imgui_list_capabilities') as {
     widgetCount: number;
@@ -40,6 +40,7 @@ test('imgui_list_capabilities returns all 35 widgets, 5 presets, 44 colors, and 
     stylePresets: string[];
     colorSlots: string[];
     templates: Array<{ id: string }>;
+    exportTargets: Array<{ id: string; extension: string; fileExtensions: string[] }>;
   };
 
   assert.equal(result.widgetCount, 35);
@@ -47,6 +48,13 @@ test('imgui_list_capabilities returns all 35 widgets, 5 presets, 44 colors, and 
   assert.equal(result.stylePresets.length, 5);
   assert.equal(result.colorSlots.length, 44);
   assert.equal(result.templates.length, 4);
+  assert.deepEqual(
+    result.exportTargets.map((target) => target.id),
+    ['cpp', 'rust', 'python'],
+  );
+  assert.deepEqual(result.exportTargets[0].fileExtensions, ['cpp', 'h', 'hpp']);
+  assert.deepEqual(result.exportTargets[1].fileExtensions, ['rs']);
+  assert.deepEqual(result.exportTargets[2].fileExtensions, ['py']);
 });
 
 test('imgui_create_project creates blank projects and loads named templates', () => {
@@ -229,5 +237,202 @@ test('imgui_load_json validates schema and rejects malformed or invalid nesting 
         },
       }),
     /Invalid project JSON/,
+  );
+});
+
+test('imgui_export_code generates C++17, Rust, and Python code and validates target language', () => {
+  const h = createHarness();
+  const winId = h.getProject().rootWindowIds[0];
+  h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'SliderFloat',
+    targetParentId: winId,
+    label: 'Gain',
+    cppVarName: 'audio_gain',
+    props: { value: 0.75, min: 0, max: 1 },
+  });
+
+  const cppRes = h.runTool('imgui_export_code', { language: 'cpp' }) as {
+    language: string;
+    extension: string;
+    code: string;
+  };
+  assert.equal(cppRes.language, 'cpp');
+  assert.equal(cppRes.extension, 'cpp');
+  assert.match(cppRes.code, /ImGui::SliderFloat\("Gain"/);
+
+  const rustRes = h.runTool('imgui_export_code', {
+    language: 'rust',
+    headers: true,
+    state: true,
+    style: true,
+    renderUi: true,
+  }) as { language: string; extension: string; code: string };
+  assert.equal(rustRes.language, 'rust');
+  assert.equal(rustRes.extension, 'rs');
+  assert.match(rustRes.code, /pub struct AppState/);
+  assert.match(rustRes.code, /pub fn render_ui/);
+
+  const pyRes = h.runTool('imgui_export_code', {
+    language: 'python',
+    headers: false,
+    style: false,
+  }) as { language: string; extension: string; code: string };
+  assert.equal(pyRes.language, 'python');
+  assert.equal(pyRes.extension, 'py');
+  assert.match(pyRes.code, /def render_ui\(state: AppState\)/);
+  assert.doesNotMatch(pyRes.code, /def apply_custom_style/);
+
+  assert.throws(
+    () => h.runTool('imgui_export_code', { language: 'zig' }),
+    /Invalid language/,
+  );
+});
+
+test('imgui_import_cpp supports replace/append modes, style option, warnings, and validation errors', () => {
+  const h = createHarness();
+  const cppSource = `
+    ImGui::StyleColorsLight();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 9.0f;
+
+    if (ImGui::Begin("Imported Panel")) {
+      ImGui::Text("Hello MCP");
+      ImGui::Checkbox("Auto Save", &state.auto_save);
+      ImGui::CustomUnsupportedCall(42);
+    }
+    ImGui::End();
+  `;
+
+  const replaced = h.runTool('imgui_import_cpp', {
+    code: cppSource,
+    mode: 'replace',
+    applyStyle: true,
+  }) as {
+    imported: boolean;
+    mode: string;
+    applyStyle: boolean;
+    summary: { rootWindowCount: number; windows: Array<{ label: string }> };
+    stats: { windowsImported: number; customCodeBlocks: number };
+    warnings: Array<{ code: string; line: number }>;
+  };
+
+  assert.equal(replaced.imported, true);
+  assert.equal(replaced.mode, 'replace');
+  assert.equal(replaced.applyStyle, true);
+  assert.equal(replaced.summary.rootWindowCount, 1);
+  assert.equal(replaced.summary.windows[0].label, 'Imported Panel');
+  assert.equal(replaced.stats.windowsImported, 1);
+  assert.equal(replaced.stats.customCodeBlocks, 1);
+  assert.ok(replaced.warnings.some((w) => w.code === 'UNRECOGNIZED_IMGUI_CALL' && w.line > 0));
+  assert.equal(h.getProject().style.preset, 'Light');
+  assert.equal(h.getProject().style.windowRounding, 9);
+
+  const appendSource = `
+    ImGui::StyleColorsDark();
+    if (ImGui::Begin("Second Window")) {
+      ImGui::Button("Run");
+    }
+    ImGui::End();
+  `;
+
+  const appended = h.runTool('imgui_import_cpp', {
+    code: appendSource,
+    mode: 'append',
+  }) as {
+    imported: boolean;
+    mode: string;
+    applyStyle: boolean;
+    summary: { rootWindowCount: number };
+  };
+
+  assert.equal(appended.imported, true);
+  assert.equal(appended.mode, 'append');
+  assert.equal(appended.applyStyle, false);
+  assert.equal(appended.summary.rootWindowCount, 2);
+  assert.equal(h.getProject().style.preset, 'Light');
+
+  assert.throws(() => h.runTool('imgui_import_cpp', {}), /Missing required "code"/);
+  assert.throws(
+    () => h.runTool('imgui_import_cpp', { code: '   ' }),
+    /EMPTY_INPUT/,
+  );
+  assert.throws(
+    () => h.runTool('imgui_import_cpp', { code: 'x'.repeat(512 * 1024 + 10) }),
+    /SIZE_LIMIT_EXCEEDED/,
+  );
+  assert.throws(
+    () => h.runTool('imgui_import_cpp', { code: appendSource, mode: 'merge' }),
+    /Invalid import mode/,
+  );
+});
+
+test('imgui_mutate_tree supports Stage 1 widgets (MenuBar/Menu/MenuItem, PopupModal, Image, CustomCode)', () => {
+  const h = createHarness();
+  const winId = h.getProject().rootWindowIds[0];
+
+  const menuBar = h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'MenuBar',
+    targetParentId: winId,
+    label: 'Top Menu',
+  }) as { nodeId: string };
+
+  const menuId = h.getProject().nodes[menuBar.nodeId].children[0];
+  assert.equal(h.getProject().nodes[menuId].type, 'Menu');
+
+  const menuItem = h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'MenuItem',
+    targetParentId: menuId,
+    label: 'Export',
+    props: { shortcut: 'Ctrl+E', selected: true, enabled: true },
+  }) as { nodeId: string; node: { props?: { shortcut?: string; selected?: boolean } } };
+  assert.equal(menuItem.node.props?.shortcut, 'Ctrl+E');
+  assert.equal(menuItem.node.props?.selected, true);
+
+  const image = h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'Image',
+    targetParentId: winId,
+    label: 'Preview Texture',
+    props: {
+      textureId: 'tex_albedo',
+      width: 256,
+      height: 128,
+      uv0: { x: 0, y: 0 },
+      uv1: { x: 1, y: 1 },
+    },
+  }) as { node: { props?: { textureId?: string; width?: number; height?: number } } };
+  assert.equal(image.node.props?.textureId, 'tex_albedo');
+  assert.equal(image.node.props?.width, 256);
+  assert.equal(image.node.props?.height, 128);
+
+  const customCode = h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'CustomCode',
+    targetParentId: winId,
+    label: 'Draw Call',
+    props: { code: 'ImGui::Dummy(ImVec2(8.0f, 8.0f));' },
+  }) as { node: { props?: { code?: string } } };
+  assert.equal(customCode.node.props?.code, 'ImGui::Dummy(ImVec2(8.0f, 8.0f));');
+
+  const modal = h.runTool('imgui_mutate_tree', {
+    operation: 'add',
+    nodeType: 'PopupModal',
+    targetParentId: winId,
+    label: 'Confirm Exit',
+    props: { openByDefault: false },
+  }) as { node: { props?: { openByDefault?: boolean } } };
+  assert.equal(modal.node.props?.openByDefault, false);
+
+  assert.throws(
+    () =>
+      h.runTool('imgui_mutate_tree', {
+        operation: 'add',
+        nodeType: 'MenuItem',
+        targetParentId: winId,
+      }),
+    /Invalid nesting/,
   );
 });

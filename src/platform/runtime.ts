@@ -63,6 +63,19 @@ export async function invokeTauriCommand<T>(
   return core.invoke<T>(command, args);
 }
 
+export async function listenTauriEvent<T>(
+  eventName: string,
+  handler: (payload: T) => void | Promise<void>,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const eventApi = await import('@tauri-apps/api/event');
+  return eventApi.listen<T>(eventName, (event) => {
+    void handler(event.payload);
+  });
+}
+
 const DEFAULT_ADAPTERS: PlatformAdapters = {
   isTauri: isTauriRuntime,
   invoke: invokeTauriCommand,

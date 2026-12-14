@@ -205,4 +205,61 @@ mod tests {
         let result = handle.await.unwrap();
         assert_eq!(result, Err(BridgeError::Closed));
     }
+
+    #[tokio::test]
+    async fn call_tool_and_respond_round_trip_preserves_tool_and_arguments() {
+        let captured = Arc::new(std::sync::Mutex::new(None::<McpRequestEvent>));
+        let captured_clone = Arc::clone(&captured);
+
+        struct CapturingDispatcher {
+            slot: Arc<std::sync::Mutex<Option<McpRequestEvent>>>,
+        }
+
+        impl EventDispatcher for CapturingDispatcher {
+            fn emit_mcp_request(&self, payload: &McpRequestEvent) -> Result<(), String> {
+                *self.slot.lock().unwrap() = Some(payload.clone());
+                Ok(())
+            }
+        }
+
+        let bridge = Arc::new(McpBridge::with_timeout(
+            Arc::new(CapturingDispatcher {
+                slot: captured_clone,
+            }),
+            Duration::from_secs(2),
+        ));
+        let bridge_clone = Arc::clone(&bridge);
+        let handle = tokio::spawn(async move {
+            bridge_clone
+                .call_tool(
+                    "imgui_export_code",
+                    json!({ "language": "rust", "headers": false }),
+                )
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let event = captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("expected emitted MCP request");
+        assert_eq!(event.tool, "imgui_export_code");
+        assert_eq!(event.arguments["language"], "rust");
+
+        let delivered = bridge
+            .respond(McpBridgeResponse {
+                request_id: event.request_id,
+                ok: true,
+                result: Some(json!({ "language": "rust", "extension": "rs", "code": "// rust" })),
+                error: None,
+            })
+            .await;
+        assert!(delivered);
+
+        let payload = handle.await.unwrap().unwrap();
+        assert_eq!(payload["language"], "rust");
+        assert_eq!(payload["extension"], "rs");
+        assert_eq!(bridge.pending_count().await, 0);
+    }
 }
