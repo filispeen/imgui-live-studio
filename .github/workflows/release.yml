@@ -4,6 +4,14 @@ on:
   push:
     tags:
       - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to build and release (e.g. v1.0.0). Leave empty when running from a tag ref.'
+        required: false
+        type: string
+
+run-name: Release ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -13,14 +21,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve-release:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Resolve and validate release tag
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+
+          raw_tag=""
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            trimmed_input="$(printf '%s' "${INPUT_TAG}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            if [[ -n "${trimmed_input}" ]]; then
+              raw_tag="${trimmed_input}"
+            elif [[ "${REF_TYPE}" == "tag" ]]; then
+              raw_tag="${REF_NAME}"
+            else
+              echo "::error::No release tag specified. Enter an existing SemVer tag (for example, v1.0.0) in the 'tag' input or select a tag in 'Use workflow from'."
+              exit 1
+            fi
+          else
+            raw_tag="${REF_NAME}"
+          fi
+
+          tag_name="${raw_tag#refs/tags/}"
+
+          semver_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "${tag_name}" =~ ${semver_tag_re} ]]; then
+            echo "::error::Invalid release tag '${tag_name}'. Expected a SemVer tag starting with 'v' (for example, v1.0.0 or v1.2.0-rc.1)."
+            exit 1
+          fi
+
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${tag_name}" >/dev/null 2>&1; then
+            echo "::error::Git tag '${tag_name}' does not exist in origin. Create and push the tag before running this release."
+            exit 1
+          fi
+
+          if [[ "${tag_name%%+*}" == *-* ]]; then
+            is_prerelease="true"
+          else
+            is_prerelease="false"
+          fi
+
+          {
+            echo "tag_name=${tag_name}"
+            echo "is_prerelease=${is_prerelease}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "Resolved release tag: ${tag_name} (prerelease: ${is_prerelease})"
+
   verify-and-build-web:
     name: Verify and Build Web Release
+    needs: resolve-release
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.resolve-release.outputs.tag_name }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -52,19 +129,21 @@ jobs:
 
       - name: Package web archive
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-release.outputs.tag_name }}
         run: tar -czf "imgui-live-studio-web-${TAG_NAME}.tar.gz" -C dist .
 
       - name: Upload web release artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-web
-          path: imgui-live-studio-web-${{ github.ref_name }}.tar.gz
+          path: imgui-live-studio-web-${{ needs.resolve-release.outputs.tag_name }}.tar.gz
           if-no-files-found: error
 
   build-desktop:
     name: Build Desktop (${{ matrix.platform }})
-    needs: verify-and-build-web
+    needs:
+      - resolve-release
+      - verify-and-build-web
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -87,6 +166,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.resolve-release.outputs.tag_name }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -96,7 +177,7 @@ jobs:
 
       - name: Set Rust and Tauri version from git tag
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-release.outputs.tag_name }}
         run: node scripts/set-tauri-version.mjs
 
       - name: Setup Rust toolchain
@@ -168,6 +249,7 @@ jobs:
   github-release:
     name: Create GitHub Release
     needs:
+      - resolve-release
       - verify-and-build-web
       - build-desktop
     runs-on: ubuntu-latest
@@ -190,6 +272,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.resolve-release.outputs.tag_name }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ needs.resolve-release.outputs.is_prerelease == 'true' }}
           files: release-assets/*

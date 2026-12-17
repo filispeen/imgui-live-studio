@@ -144,9 +144,9 @@ Configure the local ImGui Live Studio MCP server for this environment by followi
 The repository contains two workflows in `.github/workflows/`:
 
 - `ci.yml` runs on `push` to `main` and on every `pull_request` with PR-level concurrency cancellation. Three parallel jobs run on `ubuntu-latest`: `web-verify` (Node 22 with npm cache, `tsc --noEmit`, unit tests via `npm run test`, and `npm run build`), `rust-verify` (Rust stable with `rustfmt` and `clippy`, Linux Tauri v2 packages, `Swatinem/rust-cache@v2` for `src-tauri -> target`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`), and `cpp-verify` (checks out pinned `ocornut/imgui` tag `v1.91.9` and runs `npm run verify:cpp` to compile all 4 presets and the 35-element showcase with `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
-- `release.yml` triggers on git tags matching `v[0-9]*.[0-9]*.[0-9]*` (such as `v1.0.0` or `v1.2.0-rc.1`). Tags containing a hyphen are automatically marked as prereleases.
+- `release.yml` triggers on git tags matching `v[0-9]*.[0-9]*.[0-9]*` (such as `v1.0.0` or `v1.2.0-rc.1`), and can also be triggered manually from GitHub Actions (`workflow_dispatch`) by entering an existing SemVer tag in the `tag` input or selecting a tag in `Use workflow from`. Tags with a prerelease suffix (containing `-` before any `+` build metadata) are automatically marked as prereleases.
 
-In `release.yml`, `verify-and-build-web` runs typechecking, unit tests, a GitHub Pages production build with `VITE_BASE_PATH="/<repo>/"`, uploads the Pages artifact, and archives `dist/` into `imgui-live-studio-web-<tag>.tar.gz`. When that job passes, `deploy-pages` publishes the static site to GitHub Pages and `build-desktop` builds native installers in parallel on `windows-latest` (`.exe`, `.msi`), `ubuntu-latest` (`.deb`, `.AppImage`), and `macos-latest` (Universal `.dmg` targeting `aarch64-apple-darwin` + `x86_64-apple-darwin`) using npm and Rust caching. Once both `verify-and-build-web` and `build-desktop` succeed, `github-release` creates a GitHub Release with generated release notes, the web archive, and all desktop installers attached.
+In `release.yml`, `resolve-release` validates the SemVer tag and verifies that it exists in `origin`, then `verify-and-build-web` checks out that exact tag, runs typechecking, unit tests, a GitHub Pages production build with `VITE_BASE_PATH="/<repo>/"`, uploads the Pages artifact, and archives `dist/` into `imgui-live-studio-web-<tag>.tar.gz`. When that job passes, `deploy-pages` publishes the static site to GitHub Pages and `build-desktop` checks out the same tag and builds native installers in parallel on `windows-latest` (`.exe`, `.msi`), `ubuntu-latest` (`.deb`, `.AppImage`), and (when enabled) `macos-latest` (Universal `.dmg` targeting `aarch64-apple-darwin` + `x86_64-apple-darwin`) using npm and Rust caching. Once both `verify-and-build-web` and `build-desktop` succeed, `github-release` creates or updates the GitHub Release for that tag with generated release notes, the web archive, and all desktop installers attached.
 
 To publish a release:
 
@@ -154,6 +154,8 @@ To publish a release:
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+You can also re-run or trigger a release manually in GitHub Actions under **Release and Publish** -> **Run workflow** by entering an existing tag (for example `v1.0.0`) or selecting a tag from **Use workflow from**.
 
 ## License
 
