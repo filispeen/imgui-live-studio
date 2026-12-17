@@ -11,6 +11,7 @@ import {
   rgbaToCss,
   rgbaToHex,
 } from './imguiStyleVars';
+import type { SelectionClickModifiers } from '../components/LeftSidebar';
 import {
   getRuntimeActiveTab,
   getRuntimeBool,
@@ -43,7 +44,12 @@ export interface WidgetRendererProps {
   nodes: Record<string, SceneNode>;
   mode: CanvasMode;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  selectedIds?: readonly string[];
+  codeHighlightedNodeId?: string | null;
+  hoveredId?: string | null;
+  hoveredParentId?: string | null;
+  onHoverNode?: (id: string | null) => void;
+  onSelect: (id: string, modifiers?: SelectionClickModifiers) => void;
   runtime: ImGuiRuntimeState;
   onUpdateRuntime: (updater: (prev: ImGuiRuntimeState) => ImGuiRuntimeState) => void;
 }
@@ -60,10 +66,28 @@ export const ImGuiChildrenRenderer: React.FC<{
   nodes: Record<string, SceneNode>;
   mode: CanvasMode;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  selectedIds?: readonly string[];
+  codeHighlightedNodeId?: string | null;
+  hoveredId?: string | null;
+  hoveredParentId?: string | null;
+  onHoverNode?: (id: string | null) => void;
+  onSelect: (id: string, modifiers?: SelectionClickModifiers) => void;
   runtime: ImGuiRuntimeState;
   onUpdateRuntime: (updater: (prev: ImGuiRuntimeState) => ImGuiRuntimeState) => void;
-}> = ({ childIds, nodes, mode, selectedId, onSelect, runtime, onUpdateRuntime }) => {
+}> = ({
+  childIds,
+  nodes,
+  mode,
+  selectedId,
+  selectedIds = [],
+  codeHighlightedNodeId = null,
+  hoveredId = null,
+  hoveredParentId = null,
+  onHoverNode,
+  onSelect,
+  runtime,
+  onUpdateRuntime,
+}) => {
   const rows = groupChildrenIntoRows(childIds, nodes);
 
   return (
@@ -77,6 +101,11 @@ export const ImGuiChildrenRenderer: React.FC<{
               nodes={nodes}
               mode={mode}
               selectedId={selectedId}
+              selectedIds={selectedIds}
+              codeHighlightedNodeId={codeHighlightedNodeId}
+              hoveredId={hoveredId}
+              hoveredParentId={hoveredParentId}
+              onHoverNode={onHoverNode}
               onSelect={onSelect}
               runtime={runtime}
               onUpdateRuntime={onUpdateRuntime}
@@ -100,6 +129,11 @@ export const ImGuiChildrenRenderer: React.FC<{
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}
@@ -118,6 +152,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
   nodes,
   mode,
   selectedId,
+  selectedIds = [],
+  codeHighlightedNodeId = null,
+  hoveredId = null,
+  hoveredParentId = null,
+  onHoverNode,
   onSelect,
   runtime,
   onUpdateRuntime,
@@ -129,19 +168,37 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
 
   const widget: ImGuiWidgetNode = node;
   const isEdit = mode === 'edit';
-  const isSelected = isEdit && selectedId === widget.id;
+  const isPrimarySelected = isEdit && selectedId === widget.id;
+  const isMultiSelected = isEdit && !isPrimarySelected && selectedIds.includes(widget.id);
+  const isSelected = isPrimarySelected || isMultiSelected;
+  const isHovered = isEdit && hoveredId === widget.id;
+  const isHoveredParent = isEdit && hoveredParentId === widget.id;
+  const isCodeHighlighted = codeHighlightedNodeId === widget.id;
   const isDisabled = Boolean(widget.props.disabled);
 
   const handleWrapperClick = (e: React.MouseEvent) => {
     if (!isEdit) return;
     e.stopPropagation();
-    onSelect(widget.id);
+    onSelect(widget.id, {
+      ctrlOrMeta: e.ctrlKey || e.metaKey,
+      shift: e.shiftKey,
+    });
+  };
+
+  const handleWrapperMouseOver = (e: React.MouseEvent) => {
+    if (!isEdit) return;
+    e.stopPropagation();
+    onHoverNode?.(widget.id);
   };
 
   const wrapperClass = [
     'imgui-node-wrap',
     isEdit ? 'imgui-node-editable' : '',
-    isSelected ? 'imgui-node-selected' : '',
+    isPrimarySelected ? 'imgui-node-selected' : '',
+    isMultiSelected ? 'imgui-node-multi-selected' : '',
+    isHovered ? 'imgui-node-hovered' : '',
+    isHoveredParent ? 'imgui-node-parent-hovered' : '',
+    isCodeHighlighted ? 'imgui-node-code-hover' : '',
     isDisabled ? 'imgui-node-disabled' : '',
   ]
     .filter(Boolean)
@@ -181,6 +238,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                     nodes={nodes}
                     mode={mode}
                     selectedId={selectedId}
+                    selectedIds={selectedIds}
+                    codeHighlightedNodeId={codeHighlightedNodeId}
+                    hoveredId={hoveredId}
+                    hoveredParentId={hoveredParentId}
+                    onHoverNode={onHoverNode}
                     onSelect={onSelect}
                     runtime={runtime}
                     onUpdateRuntime={onUpdateRuntime}
@@ -226,6 +288,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                     nodes={nodes}
                     mode={mode}
                     selectedId={selectedId}
+                    selectedIds={selectedIds}
+                    codeHighlightedNodeId={codeHighlightedNodeId}
+                    hoveredId={hoveredId}
+                    hoveredParentId={hoveredParentId}
+                    onHoverNode={onHoverNode}
                     onSelect={onSelect}
                     runtime={runtime}
                     onUpdateRuntime={onUpdateRuntime}
@@ -269,6 +336,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 nodes={nodes}
                 mode={mode}
                 selectedId={selectedId}
+                selectedIds={selectedIds}
+                codeHighlightedNodeId={codeHighlightedNodeId}
+                hoveredId={hoveredId}
+                hoveredParentId={hoveredParentId}
+                onHoverNode={onHoverNode}
                 onSelect={onSelect}
                 runtime={runtime}
                 onUpdateRuntime={onUpdateRuntime}
@@ -281,6 +353,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}
@@ -303,6 +380,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 nodes={nodes}
                 mode={mode}
                 selectedId={selectedId}
+                selectedIds={selectedIds}
+                codeHighlightedNodeId={codeHighlightedNodeId}
+                hoveredId={hoveredId}
+                hoveredParentId={hoveredParentId}
+                onHoverNode={onHoverNode}
                 onSelect={onSelect}
                 runtime={runtime}
                 onUpdateRuntime={onUpdateRuntime}
@@ -336,6 +418,10 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
           : getRuntimeActiveTab(runtime, widget.id, visibleTabs);
 
         const activeTabNode = activeTabId ? nodes[activeTabId] : null;
+        const isActiveTabHovered = Boolean(isEdit && activeTabNode && hoveredId === activeTabNode.id);
+        const isActiveTabParentHovered = Boolean(
+          isEdit && activeTabNode && hoveredParentId === activeTabNode.id,
+        );
 
         return (
           <div className="imgui-tabbar">
@@ -344,15 +430,34 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 const tabNode = nodes[tabId];
                 if (!tabNode || tabNode.type !== 'TabItem') return null;
                 const active = tabId === activeTabId;
+                const isTabHovered = isEdit && hoveredId === tabId;
+                const isTabParentHovered = isEdit && hoveredParentId === tabId;
                 return (
                   <button
                     key={tabId}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    className={`imgui-tab-btn ${active ? 'imgui-tab-active' : ''} ${
-                      isEdit && selectedId === tabId ? 'imgui-tab-selected-outline' : ''
-                    }`}
+                    data-imgui-node-id={tabId}
+                    data-hover-role={
+                      isTabHovered ? 'target' : isTabParentHovered ? 'parent' : undefined
+                    }
+                    className={[
+                      'imgui-tab-btn',
+                      active ? 'imgui-tab-active' : '',
+                      isEdit && (selectedId === tabId || selectedIds.includes(tabId))
+                        ? 'imgui-tab-selected-outline'
+                        : '',
+                      isTabHovered ? 'imgui-tab-hovered' : '',
+                      isTabParentHovered ? 'imgui-tab-parent-hovered' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onMouseOver={(e) => {
+                      if (!isEdit) return;
+                      e.stopPropagation();
+                      onHoverNode?.(tabId);
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onUpdateRuntime((prev) => ({
@@ -360,7 +465,10 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                         activeTabs: { ...prev.activeTabs, [widget.id]: tabId },
                       }));
                       if (isEdit) {
-                        onSelect(tabId);
+                        onSelect(tabId, {
+                          ctrlOrMeta: e.ctrlKey || e.metaKey,
+                          shift: e.shiftKey,
+                        });
                       }
                     }}
                   >
@@ -369,7 +477,24 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 );
               })}
             </div>
-            <div className="imgui-tabbar-panel" role="tabpanel">
+            <div
+              className={[
+                'imgui-tabbar-panel',
+                isActiveTabHovered ? 'imgui-node-hovered' : '',
+                isActiveTabParentHovered ? 'imgui-node-parent-hovered' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              role="tabpanel"
+              data-hover-role={
+                isActiveTabHovered ? 'target' : isActiveTabParentHovered ? 'parent' : undefined
+              }
+              onMouseOver={(e) => {
+                if (!isEdit || !activeTabNode) return;
+                e.stopPropagation();
+                onHoverNode?.(activeTabNode.id);
+              }}
+            >
               {activeTabNode && activeTabNode.type === 'TabItem' ? (
                 activeTabNode.children.length > 0 ? (
                   <ImGuiChildrenRenderer
@@ -377,6 +502,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                     nodes={nodes}
                     mode={mode}
                     selectedId={selectedId}
+                    selectedIds={selectedIds}
+                    codeHighlightedNodeId={codeHighlightedNodeId}
+                    hoveredId={hoveredId}
+                    hoveredParentId={hoveredParentId}
+                    onHoverNode={onHoverNode}
                     onSelect={onSelect}
                     runtime={runtime}
                     onUpdateRuntime={onUpdateRuntime}
@@ -440,6 +570,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                                 nodes={nodes}
                                 mode={mode}
                                 selectedId={selectedId}
+                                selectedIds={selectedIds}
+                                codeHighlightedNodeId={codeHighlightedNodeId}
+                                hoveredId={hoveredId}
+                                hoveredParentId={hoveredParentId}
+                                onHoverNode={onHoverNode}
                                 onSelect={onSelect}
                                 runtime={runtime}
                                 onUpdateRuntime={onUpdateRuntime}
@@ -908,6 +1043,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}
@@ -933,7 +1073,10 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
         const handleMenuClick = (e: React.MouseEvent) => {
           e.stopPropagation();
           if (isEdit) {
-            onSelect(widget.id);
+            onSelect(widget.id, {
+              ctrlOrMeta: e.ctrlKey || e.metaKey,
+              shift: e.shiftKey,
+            });
           }
           if (isDisabled) return;
           onUpdateRuntime((prev) => {
@@ -987,6 +1130,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                       nodes={nodes}
                       mode={mode}
                       selectedId={selectedId}
+                      selectedIds={selectedIds}
+                      codeHighlightedNodeId={codeHighlightedNodeId}
+                      hoveredId={hoveredId}
+                      hoveredParentId={hoveredParentId}
+                      onHoverNode={onHoverNode}
                       onSelect={onSelect}
                       runtime={runtime}
                       onUpdateRuntime={onUpdateRuntime}
@@ -1119,6 +1267,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                 nodes={nodes}
                 mode={mode}
                 selectedId={selectedId}
+                selectedIds={selectedIds}
+                codeHighlightedNodeId={codeHighlightedNodeId}
+                hoveredId={hoveredId}
+                hoveredParentId={hoveredParentId}
+                onHoverNode={onHoverNode}
                 onSelect={onSelect}
                 runtime={runtime}
                 onUpdateRuntime={onUpdateRuntime}
@@ -1132,6 +1285,11 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}
@@ -1256,10 +1414,14 @@ export const ImGuiWidgetRenderer: React.FC<WidgetRendererProps> = ({
       className={wrapperClass}
       data-imgui-node-id={widget.id}
       data-imgui-node-type={widget.type}
+      data-selected={isSelected ? 'true' : undefined}
+      data-hover-role={isHovered ? 'target' : isHoveredParent ? 'parent' : undefined}
+      data-code-highlighted={isCodeHighlighted ? 'true' : undefined}
+      onMouseOver={handleWrapperMouseOver}
       onClick={handleWrapperClick}
     >
       {renderContent()}
-      {isSelected && (
+      {isPrimarySelected && (
         <span className="imgui-selection-tag" aria-hidden="true">
           {widget.type}
         </span>

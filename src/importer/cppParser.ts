@@ -75,6 +75,8 @@ export type ImportCppResult =
       project: ProjectState;
       warnings: ImportWarning[];
       stats: ImportStats;
+      nodeLineRanges?: Record<string, { startLine: number; endLine: number }>;
+      styleFound?: boolean;
     }
   | {
       ok: false;
@@ -111,9 +113,18 @@ interface ContainerFrame {
 interface PendingModifiers {
   nextWindowPos: Vec2 | null;
   nextWindowSize: Vec2 | null;
+  nextWindowStartLine: number | null;
   nextItemFullWidth: boolean;
   disabledDepth: number;
   customCodeLabel: string | null;
+}
+
+function computeEndLine(startLine: number, rawSource: string): number {
+  let newlines = 0;
+  for (let i = 0; i < rawSource.length; i++) {
+    if (rawSource[i] === '\n') newlines++;
+  }
+  return startLine + newlines;
 }
 
 function dedentSnippet(raw: string): string {
@@ -664,6 +675,21 @@ export function importImGuiCpp(source: string): ImportCppResult {
   const rootWindowIds: string[] = [];
   const containerStack: ContainerFrame[] = [];
   const popupOpenVarByLabel = new Map<string, string>();
+  const nodeLineRanges: Record<string, { startLine: number; endLine: number }> = {};
+
+  const recordNodeRange = (nodeId: string, startLine: number, endLine: number): void => {
+    const safeStart = Math.max(1, startLine);
+    const safeEnd = Math.max(safeStart, endLine);
+    const existing = nodeLineRanges[nodeId];
+    if (existing) {
+      nodeLineRanges[nodeId] = {
+        startLine: Math.min(existing.startLine, safeStart),
+        endLine: Math.max(existing.endLine, safeEnd),
+      };
+    } else {
+      nodeLineRanges[nodeId] = { startLine: safeStart, endLine: safeEnd };
+    }
+  };
 
   let idSeq = 1;
   const nextId = (prefix: string): string => `imp_${prefix}_${idSeq++}`;
@@ -676,6 +702,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
   const pending: PendingModifiers = {
     nextWindowPos: null,
     nextWindowSize: null,
+    nextWindowStartLine: null,
     nextItemFullWidth: false,
     disabledDepth: 0,
     customCodeLabel: null,
@@ -686,6 +713,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
    * and is expecting its trailing `ImGui::End()` / `ImGui::EndChild()` statement.
    */
   let awaitingOuterEnd: {
+    nodeId: string;
     endFn: 'End' | 'EndChild';
     openLine: number;
     label: string;
@@ -706,6 +734,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
       return nodes[containerStack[containerStack.length - 1].nodeId];
     }
     if (implicitWindowId && nodes[implicitWindowId]) {
+      recordNodeRange(implicitWindowId, line, line);
       return nodes[implicitWindowId];
     }
     const winId = nextId('win');
@@ -719,6 +748,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
     rootWindowIds.push(winId);
     implicitWindowId = winId;
     windowsImported++;
+    recordNodeRange(winId, line, line);
     warnings.push({
       line,
       code: 'IMPLICIT_WINDOW',
@@ -737,6 +767,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
     const cleaned = dedentSnippet(rawCode);
     if (cleaned.length === 0) return;
 
+    const endLine = computeEndLine(line, rawCode);
     const parent = ensureCurrentContainer(line);
     const id = nextId('code');
     const node = createWidgetNode('CustomCode', parent.id, {
@@ -751,6 +782,10 @@ export function importImGuiCpp(source: string): ImportCppResult {
     parent.children.push(id);
     widgetsImported++;
     customCodeBlocks++;
+    recordNodeRange(id, line, endLine);
+    if (parent.id === implicitWindowId) {
+      recordNodeRange(parent.id, line, endLine);
+    }
 
     if (warningCode && warningMsg) {
       warnings.push({
@@ -769,6 +804,8 @@ export function importImGuiCpp(source: string): ImportCppResult {
     rawSource: string,
     cppVarName?: string,
   ): ImGuiWidgetNode | null => {
+    const endLine = computeEndLine(line, rawSource);
+
     // PopupModal can live at root level when no Window is open
     if (type === 'PopupModal' && containerStack.length === 0) {
       const id = nextId('popup');
@@ -785,6 +822,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
       nodes[id] = modal;
       rootWindowIds.push(id);
       widgetsImported++;
+      recordNodeRange(id, line, endLine);
       return modal;
     }
 
@@ -802,6 +840,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
         nodes[menuId] = autoMenu;
         parent.children.push(menuId);
         widgetsImported++;
+        recordNodeRange(menuId, line, endLine);
         warnings.push({
           line,
           code: 'NESTING_ADJUSTED',
@@ -856,12 +895,17 @@ export function importImGuiCpp(source: string): ImportCppResult {
     nodes[id] = widget;
     parent.children.push(id);
     widgetsImported++;
+    recordNodeRange(id, line, endLine);
+    if (parent.id === implicitWindowId) {
+      recordNodeRange(parent.id, line, endLine);
+    }
     return widget;
   };
 
   const popContainerByEndFn = (endFn: string, line: number): boolean => {
     // First check if it satisfies an awaiting outer `End()` / `EndChild()`
     if (awaitingOuterEnd && awaitingOuterEnd.endFn === endFn) {
+      recordNodeRange(awaitingOuterEnd.nodeId, awaitingOuterEnd.openLine, line);
       awaitingOuterEnd = null;
       return true;
     }
@@ -882,6 +926,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
           }
         }
         frame.endSeen = true;
+        recordNodeRange(frame.nodeId, frame.openLine, line);
         if (!frame.blockScoped) {
           containerStack.pop();
         }
@@ -939,13 +984,23 @@ export function importImGuiCpp(source: string): ImportCppResult {
     // 1. Modifier / Layout prefix calls
     if (fnName === 'SetNextWindowPos') {
       const vec = args[0] ? parseImVec2Expr(args[0]) : null;
-      if (vec) pending.nextWindowPos = vec;
+      if (vec) {
+        pending.nextWindowPos = vec;
+        if (pending.nextWindowStartLine === null) {
+          pending.nextWindowStartLine = line;
+        }
+      }
       return true;
     }
 
     if (fnName === 'SetNextWindowSize') {
       const vec = args[0] ? parseImVec2Expr(args[0]) : null;
-      if (vec) pending.nextWindowSize = vec;
+      if (vec) {
+        pending.nextWindowSize = vec;
+        if (pending.nextWindowStartLine === null) {
+          pending.nextWindowStartLine = line;
+        }
+      }
       return true;
     }
 
@@ -1036,8 +1091,10 @@ export function importImGuiCpp(source: string): ImportCppResult {
       const flags = args[2] ? parseWindowFlagsExpr(args[2]) : { ...DEFAULT_WINDOW_FLAGS };
       const pos = pending.nextWindowPos ?? { x: 32 + windowsImported * 36, y: 28 + windowsImported * 28 };
       const size = pending.nextWindowSize ?? { x: 380, y: 340 };
+      const winStartLine = pending.nextWindowStartLine ?? line;
       pending.nextWindowPos = null;
       pending.nextWindowSize = null;
+      pending.nextWindowStartLine = null;
 
       const winId = nextId('win');
       const win = createWindowNode({
@@ -1050,11 +1107,15 @@ export function importImGuiCpp(source: string): ImportCppResult {
       nodes[winId] = win;
       rootWindowIds.push(winId);
       windowsImported++;
+      const winEndLine = ifBodyRange
+        ? tokens[Math.min(ifBodyRange.closeBraceIdx, tokens.length - 1)].line
+        : computeEndLine(line, rawSource);
+      recordNodeRange(winId, winStartLine, winEndLine);
 
       const frame: ContainerFrame = {
         nodeId: winId,
         type: 'Window',
-        openLine: line,
+        openLine: winStartLine,
         expectedEndFn: 'End',
         endInsideBlock: false,
         endSeen: false,
@@ -1073,7 +1134,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
             message: `Unclosed block for Window "${label}" opened at line ${line}; closed automatically.`,
           });
         } else if (popped && !popped.endSeen) {
-          awaitingOuterEnd = { endFn: 'End', openLine: line, label };
+          awaitingOuterEnd = { nodeId: winId, endFn: 'End', openLine: winStartLine, label };
         }
       }
       return true;
@@ -1182,7 +1243,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
               message: `Unclosed block for Child "${label}" opened at line ${line}; closed automatically.`,
             });
           } else if (popped && !popped.endSeen) {
-            awaitingOuterEnd = { endFn: 'EndChild', openLine: line, label };
+            awaitingOuterEnd = { nodeId: node.id, endFn: 'EndChild', openLine: line, label };
           }
         }
       }
@@ -1390,6 +1451,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
       const openByDefault = openVarInfo?.boolVal ?? false;
       const size = pending.nextWindowSize ?? { x: 0, y: 0 };
       pending.nextWindowSize = null;
+      pending.nextWindowStartLine = null;
 
       const node = attachWidget(
         'PopupModal',
@@ -2206,5 +2268,7 @@ export function importImGuiCpp(source: string): ImportCppResult {
       warningsCount: warnings.length,
       byteLength,
     },
+    nodeLineRanges,
+    styleFound: styleResult.styleFound,
   };
 }

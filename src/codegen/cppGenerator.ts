@@ -1,3 +1,4 @@
+import type { CodeSourceMap, SourceMapEntry } from '../codeSync/sourceMap';
 import { createStylePreset } from '../model/defaults';
 import {
   IMGUI_COLOR_SLOTS,
@@ -335,9 +336,17 @@ function emitWidgetNode(
   radioGroupVarMap: Map<string, string>,
   depth: number,
   out: string[],
+  sourceMap?: CodeSourceMap,
 ): void {
   if (!node.visible) return;
   const pad = '    '.repeat(depth);
+  const startLine = out.length + 1;
+  const entry: SourceMapEntry | null = sourceMap
+    ? { nodeId: node.id, startLine, endLine: startLine }
+    : null;
+  if (entry && sourceMap) {
+    sourceMap.push(entry);
+  }
 
   const wrapDisabled = Boolean(node.props.disabled);
   if (wrapDisabled) {
@@ -358,7 +367,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}}`);
@@ -371,7 +380,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::TreePop();`);
@@ -395,7 +404,7 @@ function emitWidgetNode(
       for (const cid of orderedIds) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}}`);
@@ -408,7 +417,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth, out, sourceMap);
         }
       }
       out.push(`${pad}ImGui::EndGroup();`);
@@ -420,7 +429,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type === 'TabItem' && child.visible) {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::EndTabBar();`);
@@ -433,7 +442,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::EndTabItem();`);
@@ -465,7 +474,7 @@ function emitWidgetNode(
           out.push(`${pad}    ImGui::TableNextRow();`);
         }
         out.push(`${pad}    ImGui::TableSetColumnIndex(${colIdx});`);
-        emitWidgetNode(visibleChildren[i], nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+        emitWidgetNode(visibleChildren[i], nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
       }
 
       out.push(`${pad}    ImGui::EndTable();`);
@@ -604,7 +613,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::EndMenuBar();`);
@@ -617,7 +626,7 @@ function emitWidgetNode(
       for (const cid of node.children) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::EndMenu();`);
@@ -670,7 +679,7 @@ function emitWidgetNode(
       for (const cid of orderedIds) {
         const child = nodes[cid];
         if (child && child.type !== 'Window') {
-          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out);
+          emitWidgetNode(child, nodes, dedup, widgetVarMap, radioGroupVarMap, depth + 1, out, sourceMap);
         }
       }
       out.push(`${pad}    ImGui::EndPopup();`);
@@ -734,13 +743,23 @@ function emitWidgetNode(
   if (wrapDisabled) {
     out.push(`${pad}ImGui::EndDisabled();`);
   }
+
+  if (entry) {
+    entry.endLine = Math.max(startLine, out.length);
+  }
 }
 
-export function generateCppCode(
+export interface CppCodeWithSourceMap {
+  code: string;
+  sourceMap: CodeSourceMap;
+}
+
+export function generateCppCodeWithSourceMap(
   project: ProjectState,
   options: CppGeneratorOptions = DEFAULT_CPP_OPTIONS,
-): string {
+): CppCodeWithSourceMap {
   const lines: string[] = [];
+  const sourceMap: CodeSourceMap = [];
   const { bindings, widgetVarMap, radioGroupVarMap } = collectStateBindings(project);
 
   if (options.includeHeaders) {
@@ -788,6 +807,14 @@ export function generateCppCode(
       visibleRoots.forEach((rootNode, idx) => {
         if (idx > 0) lines.push('');
         if (rootNode.type === 'Window') {
+          const winStartLine = lines.length + 1;
+          const winEntry: SourceMapEntry = {
+            nodeId: rootNode.id,
+            startLine: winStartLine,
+            endLine: winStartLine,
+          };
+          sourceMap.push(winEntry);
+
           const hasMenuBarChild = hasVisibleMenuBarChild(rootNode.children, project.nodes);
           const winLabel = formatCppLiteral(rootDedup.resolve(rootNode.label, rootNode.id));
           const flagExpr = emitWindowFlags(rootNode, hasMenuBarChild);
@@ -820,14 +847,33 @@ export function generateCppCode(
           for (const childId of orderedChildIds) {
             const child = project.nodes[childId];
             if (child && child.type !== 'Window') {
-              emitWidgetNode(child, project.nodes, dedup, widgetVarMap, radioGroupVarMap, 2, lines);
+              emitWidgetNode(
+                child,
+                project.nodes,
+                dedup,
+                widgetVarMap,
+                radioGroupVarMap,
+                2,
+                lines,
+                sourceMap,
+              );
             }
           }
 
           lines.push('    }');
           lines.push('    ImGui::End();');
+          winEntry.endLine = lines.length;
         } else {
-          emitWidgetNode(rootNode, project.nodes, rootDedup, widgetVarMap, radioGroupVarMap, 1, lines);
+          emitWidgetNode(
+            rootNode,
+            project.nodes,
+            rootDedup,
+            widgetVarMap,
+            radioGroupVarMap,
+            1,
+            lines,
+            sourceMap,
+          );
         }
       });
     }
@@ -835,5 +881,15 @@ export function generateCppCode(
     lines.push('}');
   }
 
-  return `${lines.join('\n').trimEnd()}\n`;
+  return {
+    code: `${lines.join('\n').trimEnd()}\n`,
+    sourceMap,
+  };
+}
+
+export function generateCppCode(
+  project: ProjectState,
+  options: CppGeneratorOptions = DEFAULT_CPP_OPTIONS,
+): string {
+  return generateCppCodeWithSourceMap(project, options).code;
 }

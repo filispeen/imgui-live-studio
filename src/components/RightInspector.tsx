@@ -1,5 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { Copy, Palette, Plus, Search, Sliders, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Box,
+  Copy,
+  Eye,
+  EyeOff,
+  Palette,
+  Plus,
+  Search,
+  Sliders,
+  Trash2,
+  Ungroup,
+} from 'lucide-react';
+import { isContainerType } from '../model/defaults';
 import {
   IMGUI_COLOR_SLOTS,
   type ImGuiColorSlot,
@@ -11,12 +23,19 @@ import {
   type ImGuiWindowNode,
   type ProjectState,
   type RgbaColor,
+  type SceneNode,
   type Vec2,
 } from '../model/types';
 import { hexToRgba, rgbaToCss, rgbaToHex } from '../renderer/imguiStyleVars';
+import {
+  canUnwrapNode,
+  canWrapNodes,
+  type WrapContainerType,
+} from '../store/projectStore';
 
 export interface RightInspectorProps {
   project: ProjectState;
+  selectedIds: readonly string[];
   onUpdateNodeMeta: (
     nodeId: string,
     patch: { label?: string; visible?: boolean; cppVarName?: string },
@@ -32,8 +51,17 @@ export interface RightInspectorProps {
     patch: Partial<ImGuiWidgetProps>,
     transient?: boolean,
   ) => void;
+  onSetNodesVisible: (nodeIds: string[], visible: boolean) => void;
+  onUpdateNodesWidgetProps: (
+    nodeIds: string[],
+    patch: Pick<ImGuiWidgetProps, 'disabled' | 'fullWidth'>,
+  ) => void;
+  onWrapNodes: (nodeIds: string[], containerType: WrapContainerType) => void;
+  onUnwrapNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
+  onDeleteNodes: (nodeIds: string[]) => void;
   onDuplicateNode: (nodeId: string) => void;
+  onDuplicateNodes: (nodeIds: string[]) => void;
   onAddWindow: () => void;
   onApplyStylePreset: (preset: ImGuiStylePresetId) => void;
   onUpdateStyleFields: (patch: Partial<Omit<ImGuiStyleConfig, 'colors'>>, transient?: boolean) => void;
@@ -41,6 +69,67 @@ export interface RightInspectorProps {
   onBeginTransaction: () => void;
   onCommitTransaction: () => void;
 }
+
+const WRAP_CONTAINERS: readonly WrapContainerType[] = [
+  'Group',
+  'Child',
+  'CollapsingHeader',
+  'TreeNode',
+];
+
+type TriState = 'checked' | 'unchecked' | 'mixed';
+
+function computeTriState(values: readonly boolean[]): TriState {
+  if (values.length === 0) return 'unchecked';
+  const first = values[0];
+  for (let i = 1; i < values.length; i += 1) {
+    if (values[i] !== first) return 'mixed';
+  }
+  return first ? 'checked' : 'unchecked';
+}
+
+function summarizeSelectedTypes(nodes: readonly SceneNode[]): string {
+  const counts = new Map<string, number>();
+  for (const node of nodes) {
+    counts.set(node.type, (counts.get(node.type) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([type, count]) => `${count} ${type}${count === 1 ? '' : 's'}`)
+    .join(', ');
+}
+
+interface TriStateCheckboxProps {
+  label: string;
+  state: TriState;
+  onToggle: (nextChecked: boolean) => void;
+}
+
+const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({ label, state, onToggle }) => {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.indeterminate = state === 'mixed';
+    }
+  }, [state]);
+
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+      <input
+        ref={inputRef}
+        type="checkbox"
+        checked={state === 'checked'}
+        onChange={() => onToggle(state !== 'checked')}
+      />
+      <span>{label}</span>
+      {state === 'mixed' && (
+        <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
+          (mixed)
+        </span>
+      )}
+    </label>
+  );
+};
 
 const STYLE_PRESETS: readonly ImGuiStylePresetId[] = ['Dark', 'Light', 'Classic', 'Midnight', 'Nordic'];
 
@@ -185,11 +274,18 @@ const StyleSliderRow: React.FC<StyleSliderRowProps> = ({
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   project,
+  selectedIds,
   onUpdateNodeMeta,
   onUpdateWindow,
   onUpdateWidgetProps,
+  onSetNodesVisible,
+  onUpdateNodesWidgetProps,
+  onWrapNodes,
+  onUnwrapNode,
   onDeleteNode,
+  onDeleteNodes,
   onDuplicateNode,
+  onDuplicateNodes,
   onAddWindow,
   onApplyStylePreset,
   onUpdateStyleFields,
@@ -200,6 +296,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [activeTab, setActiveTab] = useState<'properties' | 'style'>('properties');
   const [colorFilter, setColorFilter] = useState('');
 
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => Boolean(project.nodes[id])),
+    [project.nodes, selectedIds],
+  );
+  const validSelectedNodes = useMemo(
+    () => validSelectedIds.map((id) => project.nodes[id]).filter((n): n is SceneNode => Boolean(n)),
+    [project.nodes, validSelectedIds],
+  );
+  const isMultiSelect = validSelectedNodes.length > 1;
   const selectedNode = project.selectedId ? project.nodes[project.selectedId] : null;
 
   const filteredColorSlots = useMemo(() => {
@@ -925,7 +1030,167 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       {/* Tab Body */}
       <div className="flex-1 overflow-y-auto studio-scroll">
         {activeTab === 'properties' ? (
-          selectedNode ? (
+          isMultiSelect ? (
+            (() => {
+              const typeSummary = summarizeSelectedTypes(validSelectedNodes);
+              const widgetNodes = validSelectedNodes.filter(
+                (n): n is ImGuiWidgetNode => n.type !== 'Window',
+              );
+              const disabledState = computeTriState(
+                widgetNodes.map((w) => Boolean(w.props.disabled)),
+              );
+              const fullWidthState = computeTriState(
+                widgetNodes.map((w) => Boolean(w.props.fullWidth)),
+              );
+              const anyWrapAllowed = WRAP_CONTAINERS.some((ct) =>
+                canWrapNodes(project, validSelectedIds, ct),
+              );
+
+              return (
+                <div data-testid="multi-select-inspector">
+                  <div
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 border-b"
+                    style={{
+                      backgroundColor: 'var(--studio-surface-2)',
+                      borderColor: 'var(--studio-border-subtle)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-semibold truncate"
+                        style={{ color: 'var(--studio-text-primary)' }}
+                      >
+                        {validSelectedNodes.length} items selected
+                      </div>
+                      <div
+                        className="text-[11px] font-mono-tabular truncate"
+                        style={{ color: 'var(--studio-text-muted)' }}
+                        title={typeSummary}
+                      >
+                        {typeSummary}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="Duplicate selected items"
+                        title="Duplicate selected (Ctrl+D)"
+                        onClick={() => onDuplicateNodes(validSelectedIds)}
+                        className="studio-ghost-btn w-7 h-7 flex items-center justify-center"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Delete selected items"
+                        title="Delete selected (Del)"
+                        onClick={() => onDeleteNodes(validSelectedIds)}
+                        className="studio-ghost-btn w-7 h-7 flex items-center justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <InspectorSection title="Visibility">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSetNodesVisible(validSelectedIds, true)}
+                        className="studio-secondary-btn h-7 px-2 text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Show All</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetNodesVisible(validSelectedIds, false)}
+                        className="studio-secondary-btn h-7 px-2 text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Hide All</span>
+                      </button>
+                    </div>
+                  </InspectorSection>
+
+                  {widgetNodes.length > 0 && (
+                    <InspectorSection title="Shared Widget Flags">
+                      <div className="flex flex-col gap-2">
+                        <TriStateCheckbox
+                          label="Disabled"
+                          state={disabledState}
+                          onToggle={(next) =>
+                            onUpdateNodesWidgetProps(validSelectedIds, { disabled: next })
+                          }
+                        />
+                        <TriStateCheckbox
+                          label="Full Width"
+                          state={fullWidthState}
+                          onToggle={(next) =>
+                            onUpdateNodesWidgetProps(validSelectedIds, { fullWidth: next })
+                          }
+                        />
+                      </div>
+                    </InspectorSection>
+                  )}
+
+                  <InspectorSection title="Wrap in Container">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {WRAP_CONTAINERS.map((containerType) => {
+                        const allowed = canWrapNodes(project, validSelectedIds, containerType);
+                        return (
+                          <button
+                            key={containerType}
+                            type="button"
+                            disabled={!allowed}
+                            onClick={() => onWrapNodes(validSelectedIds, containerType)}
+                            className="studio-secondary-btn h-7 px-2 text-xs flex items-center justify-center gap-1 truncate"
+                            title={
+                              allowed
+                                ? `Wrap selection in ${containerType}`
+                                : 'All selected widgets must share the same parent container'
+                            }
+                          >
+                            <Box className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{containerType}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!anyWrapAllowed && (
+                      <p
+                        className="text-[11px] leading-snug"
+                        style={{ color: 'var(--studio-text-muted)' }}
+                      >
+                        Select sibling widgets under the same parent to wrap them into a container.
+                      </p>
+                    )}
+                  </InspectorSection>
+
+                  <InspectorSection title="Batch Actions">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onDuplicateNodes(validSelectedIds)}
+                        className="studio-secondary-btn h-7 px-2 text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Duplicate</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteNodes(validSelectedIds)}
+                        className="studio-secondary-btn h-7 px-2 text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </InspectorSection>
+                </div>
+              );
+            })()
+          ) : selectedNode ? (
             <div>
               {/* Header with node type & actions */}
               <div
@@ -944,6 +1209,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {isContainerType(selectedNode.type) && selectedNode.type !== 'Window' && (
+                    <button
+                      type="button"
+                      disabled={!canUnwrapNode(project, selectedNode.id)}
+                      aria-label={`Unwrap ${selectedNode.label}`}
+                      title={
+                        canUnwrapNode(project, selectedNode.id)
+                          ? 'Unwrap container (move children into parent)'
+                          : 'Cannot unwrap: parent container cannot accept all child types'
+                      }
+                      onClick={() => onUnwrapNode(selectedNode.id)}
+                      className="studio-ghost-btn h-7 px-1.5 text-[11px] flex items-center gap-1"
+                    >
+                      <Ungroup className="w-3.5 h-3.5" />
+                      <span>Unwrap</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label="Duplicate selected node"

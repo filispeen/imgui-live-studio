@@ -4,12 +4,18 @@ import type { ImGuiWidgetNode, ProjectState, Vec2 } from '../model/types';
 import { buildImGuiCssStyle } from './imguiStyleVars';
 import { ImGuiWidgetRenderer } from './ImGuiWidgetRenderer';
 import { ImGuiWindowView } from './ImGuiWindowView';
+import type { SelectionClickModifiers } from '../components/LeftSidebar';
 import type { ImGuiRuntimeState } from './runtimeState';
 
 export interface ViewportCanvasProps {
   project: ProjectState;
+  selectedIds: readonly string[];
   runtime: ImGuiRuntimeState;
-  onSelect: (id: string | null) => void;
+  codeHighlightedNodeId?: string | null;
+  hoveredId?: string | null;
+  hoveredParentId?: string | null;
+  onHoverNode?: (id: string | null) => void;
+  onSelect: (id: string | null, modifiers?: SelectionClickModifiers) => void;
   onBeginTransaction: () => void;
   onCommitTransaction: () => void;
   onMoveWindow: (id: string, pos: Vec2) => void;
@@ -25,7 +31,12 @@ export interface ViewportCanvasProps {
 
 export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
   project,
+  selectedIds,
   runtime,
+  codeHighlightedNodeId = null,
+  hoveredId = null,
+  hoveredParentId = null,
+  onHoverNode,
   onSelect,
   onBeginTransaction,
   onCommitTransaction,
@@ -142,6 +153,11 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
         data-testid="imgui-canvas-surface"
         data-canvas-mode={mode}
         className={`relative flex-1 overflow-auto ${showGrid ? 'studio-canvas-grid' : ''}`}
+        onMouseLeave={() => {
+          if (mode === 'edit') {
+            onHoverNode?.(null);
+          }
+        }}
         onClick={() => {
           if (mode === 'edit') {
             onSelect(null);
@@ -162,12 +178,17 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
                   nodes={project.nodes}
                   mode={mode}
                   selectedId={project.selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   snapToGrid={snapToGrid}
                   gridSize={gridSize}
                   zoom={zoom}
                   boundsRef={surfaceRef}
                   runtime={runtime}
-                  onSelect={(id) => onSelect(id)}
+                  onSelect={(id, modifiers) => onSelect(id, modifiers)}
                   onBeginTransaction={onBeginTransaction}
                   onCommitTransaction={onCommitTransaction}
                   onMoveWindow={onMoveWindow}
@@ -184,13 +205,23 @@ export const ViewportCanvas: React.FC<ViewportCanvasProps> = ({
                     left: `${64 + idx * 36}px`,
                     top: `${56 + idx * 36}px`,
                   }}
+                  onMouseLeave={() => {
+                    if (mode === 'edit') {
+                      onHoverNode?.(null);
+                    }
+                  }}
                 >
                   <ImGuiWidgetRenderer
                     nodeId={modal.id}
                     nodes={project.nodes}
                     mode={mode}
                     selectedId={project.selectedId}
-                    onSelect={(id) => onSelect(id)}
+                    selectedIds={selectedIds}
+                    codeHighlightedNodeId={codeHighlightedNodeId}
+                    hoveredId={hoveredId}
+                    hoveredParentId={hoveredParentId}
+                    onHoverNode={onHoverNode}
+                    onSelect={(id, modifiers) => onSelect(id, modifiers)}
                     runtime={runtime}
                     onUpdateRuntime={onUpdateRuntime}
                   />

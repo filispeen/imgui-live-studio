@@ -91,3 +91,233 @@ test('end-to-end Stage 3 flow: import C++ with unrecognized call -> export Rust 
   assert.equal(state.present.name, initial.name);
   assert.deepEqual(state.present.rootWindowIds, initial.rootWindowIds);
 });
+
+test('hierarchyDnd: computeTreeDropTarget resolves before/after/inside zones and enforces ImGui nesting rules', async () => {
+  const { computeTreeDropTarget, deserializeDragPayload, serializeDragPayload } = await import(
+    './hierarchyDnd'
+  );
+  const { createEmptyProjectState, createWidgetNode, createWindowNode } = await import(
+    '../model/defaults'
+  );
+
+  const base = createEmptyProjectState('DnD Test');
+  const win1 = createWindowNode({ id: 'w1', label: 'Win 1' });
+  const win2 = createWindowNode({ id: 'w2', label: 'Win 2' });
+  const btn1 = createWidgetNode('Button', 'w1', { id: 'b1', label: 'Btn 1' });
+  const grp1 = createWidgetNode('Group', 'w1', { id: 'g1', label: 'Group 1' });
+  const nestedBtn = createWidgetNode('Button', 'g1', { id: 'b_in', label: 'Nested Btn' });
+  const tabBar = createWidgetNode('TabBar', 'w1', { id: 'tb1', label: 'Tabs' });
+  const tabItem = createWidgetNode('TabItem', 'tb1', { id: 'ti1', label: 'Tab 1' });
+  const menuBar = createWidgetNode('MenuBar', 'w1', { id: 'mb1', label: 'MenuBar' });
+  const menu = createWidgetNode('Menu', 'mb1', { id: 'm1', label: 'File' });
+
+  grp1.children = [nestedBtn.id];
+  tabBar.children = [tabItem.id];
+  menuBar.children = [menu.id];
+  win1.children = [btn1.id, grp1.id, tabBar.id, menuBar.id];
+
+  const project = {
+    ...base,
+    rootWindowIds: [win1.id, win2.id],
+    selectedId: btn1.id,
+    nodes: {
+      [win1.id]: win1,
+      [win2.id]: win2,
+      [btn1.id]: btn1,
+      [grp1.id]: grp1,
+      [nestedBtn.id]: nestedBtn,
+      [tabBar.id]: tabBar,
+      [tabItem.id]: tabItem,
+      [menuBar.id]: menuBar,
+      [menu.id]: menu,
+    },
+  };
+
+  // Container zones: <0.25 before, 0.25..0.75 inside, >0.75 after
+  const beforeGroup = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [btn1.id] },
+    targetNodeId: grp1.id,
+    relativeY: 0.1,
+  });
+  assert.equal(beforeGroup.valid, true);
+  if (beforeGroup.valid) {
+    assert.equal(beforeGroup.zone, 'before');
+    assert.deepEqual(beforeGroup.action, {
+      type: 'MOVE_NODES',
+      nodeIds: [btn1.id],
+      targetParentId: win1.id,
+      targetIndex: 1,
+    });
+  }
+
+  const insideGroup = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [btn1.id] },
+    targetNodeId: grp1.id,
+    relativeY: 0.5,
+  });
+  assert.equal(insideGroup.valid, true);
+  if (insideGroup.valid) {
+    assert.equal(insideGroup.zone, 'inside');
+    assert.deepEqual(insideGroup.action, {
+      type: 'MOVE_NODES',
+      nodeIds: [btn1.id],
+      targetParentId: grp1.id,
+      targetIndex: 1,
+    });
+  }
+
+  const afterGroup = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [btn1.id] },
+    targetNodeId: grp1.id,
+    relativeY: 0.9,
+  });
+  assert.equal(afterGroup.valid, true);
+  if (afterGroup.valid) {
+    assert.equal(afterGroup.zone, 'after');
+    assert.deepEqual(afterGroup.action, {
+      type: 'MOVE_NODES',
+      nodeIds: [btn1.id],
+      targetParentId: win1.id,
+      targetIndex: 2,
+    });
+  }
+
+  // Reject dropping a container into its own descendant
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'nodes', nodeIds: [grp1.id] },
+      targetNodeId: nestedBtn.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+
+  // Reject dropping Button inside TabBar or MenuBar, but allow dropping before TabBar (into Window)
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'nodes', nodeIds: [btn1.id] },
+      targetNodeId: tabBar.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'nodes', nodeIds: [btn1.id] },
+      targetNodeId: menuBar.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+  const beforeTabBar = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [btn1.id] },
+    targetNodeId: tabBar.id,
+    relativeY: 0.1,
+  });
+  assert.equal(beforeTabBar.valid, true);
+
+  // Reject dropping TabItem into Group
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'nodes', nodeIds: [tabItem.id] },
+      targetNodeId: grp1.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+
+  // Root Window reordering: only before/after another root window
+  const reorderWin = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [win1.id] },
+    targetNodeId: win2.id,
+    relativeY: 0.8,
+  });
+  assert.equal(reorderWin.valid, true);
+  if (reorderWin.valid) {
+    assert.equal(reorderWin.zone, 'after');
+    assert.deepEqual(reorderWin.action, {
+      type: 'REORDER_ROOT_WINDOW',
+      nodeId: win1.id,
+      targetIndex: 2,
+    });
+  }
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'nodes', nodeIds: [win1.id] },
+      targetNodeId: grp1.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+
+  // Widget dragged onto root Window always resolves to `inside`
+  const intoWin2 = computeTreeDropTarget({
+    project,
+    payload: { kind: 'nodes', nodeIds: [btn1.id] },
+    targetNodeId: win2.id,
+    relativeY: 0.05,
+  });
+  assert.equal(intoWin2.valid, true);
+  if (intoWin2.valid) {
+    assert.equal(intoWin2.zone, 'inside');
+    assert.deepEqual(intoWin2.action, {
+      type: 'MOVE_NODES',
+      nodeIds: [btn1.id],
+      targetParentId: win2.id,
+      targetIndex: 0,
+    });
+  }
+
+  // Palette drop: valid Checkbox after btn1, invalid MenuItem inside Group, valid MenuItem inside Menu
+  const palAfterBtn = computeTreeDropTarget({
+    project,
+    payload: { kind: 'palette', widgetType: 'Checkbox' },
+    targetNodeId: btn1.id,
+    relativeY: 0.75,
+  });
+  assert.equal(palAfterBtn.valid, true);
+  if (palAfterBtn.valid) {
+    assert.equal(palAfterBtn.zone, 'after');
+    assert.deepEqual(palAfterBtn.action, {
+      type: 'ADD_WIDGET_AT',
+      widgetType: 'Checkbox',
+      targetParentId: win1.id,
+      insertIndex: 1,
+    });
+  }
+
+  assert.equal(
+    computeTreeDropTarget({
+      project,
+      payload: { kind: 'palette', widgetType: 'MenuItem' },
+      targetNodeId: grp1.id,
+      relativeY: 0.5,
+    }).valid,
+    false,
+  );
+  const palMenuItem = computeTreeDropTarget({
+    project,
+    payload: { kind: 'palette', widgetType: 'MenuItem' },
+    targetNodeId: menu.id,
+    relativeY: 0.5,
+  });
+  assert.equal(palMenuItem.valid, true);
+
+  // Payload serialization round-trip
+  const serialized = serializeDragPayload({ kind: 'palette', widgetType: 'SliderFloat' });
+  assert.deepEqual(deserializeDragPayload(serialized), {
+    kind: 'palette',
+    widgetType: 'SliderFloat',
+  });
+  assert.equal(deserializeDragPayload('invalid-json'), null);
+});

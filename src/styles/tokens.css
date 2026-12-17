@@ -7,6 +7,7 @@
 :root {
   --global-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --global-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: var(--global-font-mono);
 
   /* 4px Spacing Scale */
   --global-space-2xs: 2px;
@@ -40,6 +41,7 @@
   --sidebar-right-width: 316px;
   --inspector-row-height: 28px;
   --code-drawer-height: 224px;
+  --code-line-height: 20px;
 }
 
 /* Tier 2: Semantic Tokens — Dark Theme (Default IDE Mode) */
@@ -86,6 +88,10 @@
   --studio-scrim: rgba(8, 10, 14, 0.68);
   --studio-selection-ring: #5a9ef0;
   --studio-selection-bg: rgba(90, 158, 240, 0.14);
+  --studio-hover-blue-border: #5a9ef0;
+  --studio-hover-blue-bg: rgba(90, 158, 240, 0.14);
+  --studio-hover-green-border: #22c55e;
+  --studio-hover-green-bg: rgba(34, 197, 94, 0.14);
 
   /* Code Syntax Highlighting (Dark) */
   --code-keyword: #c586c0;
@@ -95,6 +101,12 @@
   --code-number: #b5cea8;
   --code-comment: #7a8696;
   --code-preproc: #569cd6;
+  --code-active-line: rgba(255, 255, 255, 0.045);
+  --code-node-range-bg: rgba(75, 143, 226, 0.12);
+  --code-node-range-border: rgba(90, 158, 240, 0.72);
+  --code-error-line-bg: rgba(217, 79, 79, 0.16);
+  --code-warning-line-bg: rgba(217, 152, 46, 0.12);
+  --studio-code-hover-ring: #4ec9b0;
 }
 
 /* Tier 2: Semantic Tokens — Light Theme Override */
@@ -138,6 +150,10 @@
   --studio-scrim: rgba(15, 20, 30, 0.45);
   --studio-selection-ring: #2563c4;
   --studio-selection-bg: rgba(37, 99, 196, 0.12);
+  --studio-hover-blue-border: #2563c4;
+  --studio-hover-blue-bg: rgba(37, 99, 196, 0.12);
+  --studio-hover-green-border: #16a34a;
+  --studio-hover-green-bg: rgba(22, 163, 74, 0.12);
 
   /* Code Syntax Highlighting (Light) */
   --code-keyword: #8b2f87;
@@ -147,4 +163,10 @@
   --code-number: #1f6d43;
   --code-comment: #667385;
   --code-preproc: #1d4ed8;
+  --code-active-line: rgba(18, 24, 38, 0.045);
+  --code-node-range-bg: rgba(37, 99, 196, 0.1);
+  --code-node-range-border: rgba(37, 99, 196, 0.65);
+  --code-error-line-bg: rgba(196, 48, 48, 0.12);
+  --code-warning-line-bg: rgba(180, 112, 12, 0.1);
+  --studio-code-hover-ring: #0f766e;
 }

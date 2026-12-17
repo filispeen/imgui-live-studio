@@ -3,8 +3,22 @@ import { parseAndValidateProjectJson } from '../model/validation';
 
 export const PROJECT_STORAGE_KEY = 'imgui_live_studio_project_v1';
 export const THEME_STORAGE_KEY = 'imgui_live_studio_theme_v1';
+export const CODE_PANEL_STORAGE_KEY = 'imgui_live_studio_code_panel_v1';
 
 export type StudioTheme = 'dark' | 'light';
+export type CodePanelDock = 'bottom' | 'right';
+
+export interface CodePanelPreferences {
+  layout: CodePanelDock;
+  bottomHeight: number;
+  rightWidth: number;
+}
+
+export const DEFAULT_CODE_PANEL_PREFS: CodePanelPreferences = {
+  layout: 'bottom',
+  bottomHeight: 240,
+  rightWidth: 440,
+};
 
 export interface SaveResult {
   ok: boolean;
@@ -74,6 +88,40 @@ export function saveStudioTheme(theme: StudioTheme): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function loadSavedCodePanelPreferences(): CodePanelPreferences {
+  if (typeof window === 'undefined') return { ...DEFAULT_CODE_PANEL_PREFS };
+  try {
+    const raw = window.localStorage.getItem(CODE_PANEL_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CODE_PANEL_PREFS };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ...DEFAULT_CODE_PANEL_PREFS };
+    }
+    const record = parsed as Record<string, unknown>;
+    const layout: CodePanelDock = record.layout === 'right' ? 'right' : 'bottom';
+    const bottomHeight =
+      typeof record.bottomHeight === 'number' && Number.isFinite(record.bottomHeight)
+        ? Math.max(160, Math.min(900, Math.round(record.bottomHeight)))
+        : DEFAULT_CODE_PANEL_PREFS.bottomHeight;
+    const rightWidth =
+      typeof record.rightWidth === 'number' && Number.isFinite(record.rightWidth)
+        ? Math.max(280, Math.min(1100, Math.round(record.rightWidth)))
+        : DEFAULT_CODE_PANEL_PREFS.rightWidth;
+    return { layout, bottomHeight, rightWidth };
+  } catch {
+    return { ...DEFAULT_CODE_PANEL_PREFS };
+  }
+}
+
+export function saveCodePanelPreferences(prefs: CodePanelPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CODE_PANEL_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage write errors
   }

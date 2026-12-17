@@ -5,6 +5,7 @@ import type {
   SceneNode,
   Vec2,
 } from '../model/types';
+import type { SelectionClickModifiers } from '../components/LeftSidebar';
 import { ImGuiChildrenRenderer, ImGuiWidgetRenderer } from './ImGuiWidgetRenderer';
 import type { ImGuiRuntimeState } from './runtimeState';
 
@@ -13,12 +14,17 @@ export interface ImGuiWindowViewProps {
   nodes: Record<string, SceneNode>;
   mode: CanvasMode;
   selectedId: string | null;
+  selectedIds?: readonly string[];
+  codeHighlightedNodeId?: string | null;
+  hoveredId?: string | null;
+  hoveredParentId?: string | null;
+  onHoverNode?: (id: string | null) => void;
   snapToGrid: boolean;
   gridSize: number;
   zoom: number;
   boundsRef: React.RefObject<HTMLDivElement | null>;
   runtime: ImGuiRuntimeState;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, modifiers?: SelectionClickModifiers) => void;
   onBeginTransaction: () => void;
   onCommitTransaction: () => void;
   onMoveWindow: (id: string, pos: Vec2) => void;
@@ -36,6 +42,11 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
   nodes,
   mode,
   selectedId,
+  selectedIds = [],
+  codeHighlightedNodeId = null,
+  hoveredId = null,
+  hoveredParentId = null,
+  onHoverNode,
   snapToGrid,
   gridSize,
   zoom,
@@ -106,7 +117,12 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
   if (!windowNode.visible) return null;
 
   const isEdit = mode === 'edit';
-  const isSelected = isEdit && selectedId === windowNode.id;
+  const isPrimarySelected = isEdit && selectedId === windowNode.id;
+  const isMultiSelected = isEdit && !isPrimarySelected && selectedIds.includes(windowNode.id);
+  const isSelected = isPrimarySelected || isMultiSelected;
+  const isHovered = isEdit && hoveredId === windowNode.id;
+  const isHoveredParent = isEdit && hoveredParentId === windowNode.id;
+  const isCodeHighlighted = codeHighlightedNodeId === windowNode.id;
   const isCollapsed = isEdit
     ? windowNode.collapsed
     : (runtime.collapsedWindows[windowNode.id] ?? windowNode.collapsed);
@@ -116,8 +132,12 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
 
   const startMove = (e: React.PointerEvent) => {
     if (!canMove) return;
+    if (isEdit && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
     e.stopPropagation();
-    if (isEdit) onSelect(windowNode.id);
+    if (isEdit) {
+      onHoverNode?.(null);
+      onSelect(windowNode.id);
+    }
     onBeginTransaction();
     dragRef.current = {
       kind: 'move',
@@ -129,8 +149,12 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
 
   const startResize = (e: React.PointerEvent) => {
     if (!canResize) return;
+    if (isEdit && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
     e.stopPropagation();
-    if (isEdit) onSelect(windowNode.id);
+    if (isEdit) {
+      onHoverNode?.(null);
+      onSelect(windowNode.id);
+    }
     onBeginTransaction();
     dragRef.current = {
       kind: 'resize',
@@ -160,13 +184,20 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
     <section
       className={[
         'imgui-window',
-        isSelected ? 'imgui-window-selected' : '',
+        isPrimarySelected ? 'imgui-window-selected' : '',
+        isMultiSelected ? 'imgui-window-multi-selected' : '',
+        isHovered ? 'imgui-window-hovered' : '',
+        isHoveredParent ? 'imgui-window-parent-hovered' : '',
+        isCodeHighlighted ? 'imgui-window-code-hover' : '',
         windowNode.flags.noBackground ? 'imgui-window-no-bg' : '',
         isCollapsed ? 'imgui-window-collapsed' : '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-imgui-window-id={windowNode.id}
+      data-selected={isSelected ? 'true' : undefined}
+      data-hover-role={isHovered ? 'target' : isHoveredParent ? 'parent' : undefined}
+      data-code-highlighted={isCodeHighlighted ? 'true' : undefined}
       aria-label={`ImGui Window ${windowNode.label}`}
       style={{
         left: `${windowNode.pos.x}px`,
@@ -174,10 +205,22 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
         width: `${windowNode.size.x}px`,
         height: isCollapsed ? 'auto' : `${windowNode.size.y}px`,
       }}
+      onMouseOver={(e) => {
+        if (!isEdit) return;
+        e.stopPropagation();
+        onHoverNode?.(windowNode.id);
+      }}
+      onMouseLeave={() => {
+        if (!isEdit) return;
+        onHoverNode?.(null);
+      }}
       onClick={(e) => {
         if (!isEdit) return;
         e.stopPropagation();
-        onSelect(windowNode.id);
+        onSelect(windowNode.id, {
+          ctrlOrMeta: e.ctrlKey || e.metaKey,
+          shift: e.shiftKey,
+        });
       }}
     >
       {!windowNode.flags.noTitleBar && (
@@ -227,6 +270,11 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}
@@ -249,6 +297,11 @@ export const ImGuiWindowView: React.FC<ImGuiWindowViewProps> = ({
                   nodes={nodes}
                   mode={mode}
                   selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  codeHighlightedNodeId={codeHighlightedNodeId}
+                  hoveredId={hoveredId}
+                  hoveredParentId={hoveredParentId}
+                  onHoverNode={onHoverNode}
                   onSelect={onSelect}
                   runtime={runtime}
                   onUpdateRuntime={onUpdateRuntime}

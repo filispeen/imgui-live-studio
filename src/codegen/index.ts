@@ -1,8 +1,10 @@
 import type { ProjectState } from '../model/types';
 import {
+  type CppCodeWithSourceMap,
   type CppGeneratorOptions,
   DEFAULT_CPP_OPTIONS,
   generateCppCode,
+  generateCppCodeWithSourceMap,
 } from './cppGenerator';
 import { generatePythonCode } from './pythonGenerator';
 import { generateRustCode } from './rustGenerator';
@@ -75,7 +77,9 @@ export function generateCode(
 export {
   DEFAULT_CPP_OPTIONS,
   generateCppCode,
+  generateCppCodeWithSourceMap,
   generatePythonCode,
   generateRustCode,
+  type CppCodeWithSourceMap,
   type CppGeneratorOptions,
 };

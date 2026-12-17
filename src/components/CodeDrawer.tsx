@@ -1,12 +1,34 @@
-import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Code2, Copy, Download } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Copy,
+  Download,
+  Lock,
+  PanelBottom,
+  PanelRight,
+  PencilLine,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
 import {
   type CodeGeneratorOptions,
   EXPORT_LANGUAGES,
   type ExportLanguage,
   getExportLanguageMeta,
 } from '../codegen';
+import type { LiveCodeDiagnostic } from '../codeSync/liveCodeSync';
+import type { LineRange } from '../codeSync/sourceMap';
 import { isTauriRuntime } from '../platform/runtime';
+import { LiveCodeEditor, type ScrollToLineRequest } from './LiveCodeEditor';
+
+export type CodeSyncStatus = 'synced' | 'editing' | 'error' | 'out_of_sync';
+export type CodeDrawerLayout = 'bottom' | 'right';
 
 export interface CodeDrawerProps {
   code: string;
@@ -18,286 +40,30 @@ export interface CodeDrawerProps {
   onChangeOptions: (patch: Partial<CodeGeneratorOptions>) => void;
   onDownloadCode: () => void;
   onNotify: (message: string) => void;
+  /** Live C++ editing props */
+  liveEditEnabled?: boolean;
+  onToggleLiveEdit?: (enabled: boolean) => void;
+  syncStatus?: CodeSyncStatus;
+  diagnostics?: readonly LiveCodeDiagnostic[];
+  sizeExceeded?: boolean;
+  highlightedRange?: LineRange | null;
+  scrollToLineRequest?: ScrollToLineRequest | null;
+  hasConflict?: boolean;
+  onCodeChange?: (nextCode: string) => void;
+  onManualApply?: () => void;
+  onResolveConflict?: (choice: 'canvas' | 'draft') => void;
+  onCursorLineChange?: (line: number | null) => void;
+  onEditorFocusChange?: (focused: boolean) => void;
+  /** Dockable & resizable layout props */
+  layout?: CodeDrawerLayout;
+  effectiveLayout?: CodeDrawerLayout;
+  panelSize?: number;
+  canUseRightSplit?: boolean;
+  onChangeLayout?: (layout: CodeDrawerLayout) => void;
+  onResizeStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-interface Token {
-  kind: 'plain' | 'comment' | 'preproc' | 'string' | 'keyword' | 'type' | 'func' | 'number';
-  text: string;
-}
-
-const CPP_KEYWORDS = new Set([
-  'inline',
-  'void',
-  'struct',
-  'if',
-  'else',
-  'static',
-  'const',
-  'true',
-  'false',
-  'nullptr',
-  'sizeof',
-  'static_cast',
-  'bool',
-  'int',
-  'float',
-  'char',
-]);
-
-const CPP_TYPES = new Set([
-  'ImGui',
-  'ImGuiStyle',
-  'ImVec2',
-  'ImVec4',
-  'ImTextureID',
-  'AppState',
-  'std',
-  'array',
-]);
-
-const RUST_KEYWORDS = new Set([
-  'use',
-  'pub',
-  'struct',
-  'impl',
-  'for',
-  'fn',
-  'let',
-  'mut',
-  'if',
-  'else',
-  'true',
-  'false',
-  'as',
-  'Self',
-  'Some',
-  'None',
-]);
-
-const RUST_TYPES = new Set([
-  'AppState',
-  'Default',
-  'Style',
-  'StyleColor',
-  'Ui',
-  'Condition',
-  'TreeNodeFlags',
-  'WindowFlags',
-  'TableFlags',
-  'TextureId',
-  'ProgressBar',
-  'Image',
-  'String',
-  'Vec',
-  'bool',
-  'i32',
-  'f32',
-  'usize',
-]);
-
-const PYTHON_KEYWORDS = new Set([
-  'from',
-  'import',
-  'class',
-  'def',
-  'if',
-  'else',
-  'elif',
-  'and',
-  'or',
-  'not',
-  'pass',
-  'lambda',
-  'True',
-  'False',
-  'None',
-  'return',
-]);
-
-const PYTHON_TYPES = new Set([
-  'imgui',
-  'ImVec2',
-  'ImVec4',
-  'AppState',
-  'dataclass',
-  'field',
-  'bool',
-  'int',
-  'float',
-  'str',
-  'list',
-  'WindowFlags_',
-  'TableFlags_',
-  'TreeNodeFlags_',
-  'ChildFlags_',
-  'Cond_',
-  'Col_',
-]);
-
-const TOKEN_COLOR: Record<Token['kind'], string> = {
-  plain: 'var(--studio-text-primary)',
-  comment: 'var(--code-comment)',
-  preproc: 'var(--code-preproc)',
-  string: 'var(--code-string)',
-  keyword: 'var(--code-keyword)',
-  type: 'var(--code-type)',
-  func: 'var(--code-func)',
-  number: 'var(--code-number)',
-};
-
-/** Safe, zero-dependency C++17 line tokenizer (never uses dangerouslySetInnerHTML) */
-function tokenizeCppLine(line: string): Token[] {
-  const trimmed = line.trimStart();
-  if (trimmed.startsWith('//')) {
-    return [{ kind: 'comment', text: line }];
-  }
-  if (trimmed.startsWith('#')) {
-    return [{ kind: 'preproc', text: line }];
-  }
-
-  const tokens: Token[] = [];
-  const regex =
-    /(\/\/.*$|u8"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?f?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
-
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = regex.exec(line);
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: 'plain', text: line.slice(lastIndex, match.index) });
-    }
-    const text = match[0];
-    if (text.startsWith('//')) {
-      tokens.push({ kind: 'comment', text });
-    } else if (text.startsWith('"') || text.startsWith('u8"')) {
-      tokens.push({ kind: 'string', text });
-    } else if (/^\d/.test(text)) {
-      tokens.push({ kind: 'number', text });
-    } else if (CPP_KEYWORDS.has(text)) {
-      tokens.push({ kind: 'keyword', text });
-    } else if (
-      CPP_TYPES.has(text) ||
-      text.startsWith('ImGuiCol_') ||
-      text.startsWith('ImGuiWindowFlags_') ||
-      text.startsWith('ImGuiTableFlags_') ||
-      text.startsWith('ImGuiTreeNodeFlags_') ||
-      text.startsWith('ImGuiChildFlags_') ||
-      text.startsWith('ImGuiCond_')
-    ) {
-      tokens.push({ kind: 'type', text });
-    } else {
-      const nextChar = line[match.index + text.length];
-      tokens.push({ kind: nextChar === '(' ? 'func' : 'plain', text });
-    }
-    lastIndex = match.index + text.length;
-    match = regex.exec(line);
-  }
-  if (lastIndex < line.length) {
-    tokens.push({ kind: 'plain', text: line.slice(lastIndex) });
-  }
-  return tokens;
-}
-
-/** Safe, zero-dependency Rust line tokenizer (never uses dangerouslySetInnerHTML) */
-function tokenizeRustLine(line: string): Token[] {
-  const trimmed = line.trimStart();
-  if (trimmed.startsWith('//')) {
-    return [{ kind: 'comment', text: line }];
-  }
-  if (trimmed.startsWith('#[')) {
-    return [{ kind: 'preproc', text: line }];
-  }
-
-  const tokens: Token[] = [];
-  const regex =
-    /(\/\/.*$|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*!?\b)/g;
-
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = regex.exec(line);
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: 'plain', text: line.slice(lastIndex, match.index) });
-    }
-    const text = match[0];
-    if (text.startsWith('//')) {
-      tokens.push({ kind: 'comment', text });
-    } else if (text.startsWith('"')) {
-      tokens.push({ kind: 'string', text });
-    } else if (/^\d/.test(text)) {
-      tokens.push({ kind: 'number', text });
-    } else if (text.endsWith('!')) {
-      tokens.push({ kind: 'func', text });
-    } else if (RUST_KEYWORDS.has(text)) {
-      tokens.push({ kind: 'keyword', text });
-    } else if (RUST_TYPES.has(text)) {
-      tokens.push({ kind: 'type', text });
-    } else {
-      const nextChar = line[match.index + text.length];
-      tokens.push({ kind: nextChar === '(' ? 'func' : 'plain', text });
-    }
-    lastIndex = match.index + text.length;
-    match = regex.exec(line);
-  }
-  if (lastIndex < line.length) {
-    tokens.push({ kind: 'plain', text: line.slice(lastIndex) });
-  }
-  return tokens;
-}
-
-/** Safe, zero-dependency Python line tokenizer (never uses dangerouslySetInnerHTML) */
-function tokenizePythonLine(line: string): Token[] {
-  const trimmed = line.trimStart();
-  if (trimmed.startsWith('#')) {
-    return [{ kind: 'comment', text: line }];
-  }
-  if (trimmed.startsWith('@')) {
-    return [{ kind: 'preproc', text: line }];
-  }
-
-  const tokens: Token[] = [];
-  const regex =
-    /(#.*$|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
-
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = regex.exec(line);
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: 'plain', text: line.slice(lastIndex, match.index) });
-    }
-    const text = match[0];
-    if (text.startsWith('#')) {
-      tokens.push({ kind: 'comment', text });
-    } else if (text.startsWith('"')) {
-      tokens.push({ kind: 'string', text });
-    } else if (/^\d/.test(text)) {
-      tokens.push({ kind: 'number', text });
-    } else if (PYTHON_KEYWORDS.has(text)) {
-      tokens.push({ kind: 'keyword', text });
-    } else if (PYTHON_TYPES.has(text)) {
-      tokens.push({ kind: 'type', text });
-    } else {
-      const nextChar = line[match.index + text.length];
-      tokens.push({ kind: nextChar === '(' ? 'func' : 'plain', text });
-    }
-    lastIndex = match.index + text.length;
-    match = regex.exec(line);
-  }
-  if (lastIndex < line.length) {
-    tokens.push({ kind: 'plain', text: line.slice(lastIndex) });
-  }
-  return tokens;
-}
-
-function tokenizeLine(line: string, language: ExportLanguage): Token[] {
-  switch (language) {
-    case 'rust':
-      return tokenizeRustLine(line);
-    case 'python':
-      return tokenizePythonLine(line);
-    case 'cpp':
-    default:
-      return tokenizeCppLine(line);
-  }
-}
+const EMPTY_DIAGNOSTICS: readonly LiveCodeDiagnostic[] = [];
 
 export const CodeDrawer: React.FC<CodeDrawerProps> = ({
   code,
@@ -309,201 +75,637 @@ export const CodeDrawer: React.FC<CodeDrawerProps> = ({
   onChangeOptions,
   onDownloadCode,
   onNotify,
+  liveEditEnabled = true,
+  onToggleLiveEdit,
+  syncStatus = 'synced',
+  diagnostics = EMPTY_DIAGNOSTICS,
+  sizeExceeded = false,
+  highlightedRange = null,
+  scrollToLineRequest = null,
+  hasConflict = false,
+  onCodeChange,
+  onManualApply,
+  onResolveConflict,
+  onCursorLineChange,
+  onEditorFocusChange,
+  layout = 'bottom',
+  effectiveLayout = 'bottom',
+  panelSize,
+  canUseRightSplit = true,
+  onChangeLayout,
+  onResizeStart,
 }) => {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
-  const lines = useMemo(() => code.split('\n'), [code]);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const lineCount = useMemo(() => code.split('\n').length, [code]);
   const langMeta = getExportLanguageMeta(language);
   const nativeDesktop = isTauriRuntime();
+  const isCpp = language === 'cpp';
+  const isReadOnly = !isCpp;
+  const isRightSplit = effectiveLayout === 'right' && isOpen;
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
       onNotify(`Copied ${langMeta.shortLabel} code to clipboard`);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       onNotify(`Clipboard access blocked — select code or download .${langMeta.extension}`);
     }
   };
 
-  return (
-    <section
-      aria-label={`Live ${langMeta.label} Code Preview`}
-      className="flex flex-col border-t shrink-0 min-w-0"
-      style={{
-        height: isOpen ? 'var(--code-drawer-height)' : '36px',
+  const renderStatusIndicator = () => {
+    if (!isCpp) {
+      return (
+        <span
+          data-testid="code-readonly-badge"
+          className="inline-flex items-center gap-1 px-1.5 h-5 rounded-xs border text-[11px] whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--studio-surface-2)',
+            borderColor: 'var(--studio-border-subtle)',
+            color: 'var(--studio-text-secondary)',
+          }}
+        >
+          <Lock className="w-3 h-3 shrink-0" />
+          <span>Read-only preview (switch to C++17 to live edit)</span>
+        </span>
+      );
+    }
+
+    if (syncStatus === 'error') {
+      return (
+        <span
+          data-testid="code-sync-status"
+          data-sync-status="error"
+          className="inline-flex items-center gap-1 px-1.5 h-5 rounded-xs border text-[11px] font-medium whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--studio-error-bg)',
+            borderColor: 'var(--studio-error-border)',
+            color: 'var(--studio-error-fg)',
+          }}
+        >
+          <AlertCircle className="w-3 h-3 shrink-0" />
+          <span>
+            {sizeExceeded
+              ? 'Buffer > 512 KB — sync paused'
+              : 'Parse error — showing last valid preview'}
+          </span>
+        </span>
+      );
+    }
+
+    if (syncStatus === 'out_of_sync') {
+      return (
+        <span
+          data-testid="code-sync-status"
+          data-sync-status="out_of_sync"
+          className="inline-flex items-center gap-1 px-1.5 h-5 rounded-xs border text-[11px] font-medium whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--studio-warning-bg)',
+            borderColor: 'var(--studio-warning-border)',
+            color: 'var(--studio-warning-fg)',
+          }}
+        >
+          <AlertTriangle className="w-3 h-3 shrink-0" />
+          <span>Out of sync</span>
+        </span>
+      );
+    }
+
+    if (syncStatus === 'editing') {
+      return (
+        <span
+          data-testid="code-sync-status"
+          data-sync-status="editing"
+          className="inline-flex items-center gap-1 px-1.5 h-5 rounded-xs border text-[11px] font-medium whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--studio-info-bg)',
+            borderColor: 'var(--studio-info-border)',
+            color: 'var(--studio-info-fg)',
+          }}
+        >
+          <PencilLine className="w-3 h-3 shrink-0" />
+          <span>Editing...</span>
+        </span>
+      );
+    }
+
+    return (
+      <span
+        data-testid="code-sync-status"
+        data-sync-status="synced"
+        className="inline-flex items-center gap-1 px-1.5 h-5 rounded-xs border text-[11px] font-medium whitespace-nowrap shrink-0"
+        style={{
+          backgroundColor: 'var(--studio-success-bg)',
+          borderColor: 'var(--studio-success-border)',
+          color: 'var(--studio-success-fg)',
+        }}
+      >
+        <CheckCircle2 className="w-3 h-3 shrink-0" />
+        <span>Synced</span>
+      </span>
+    );
+  };
+
+  const containerStyle: React.CSSProperties = isRightSplit
+    ? {
+        width: `${panelSize ?? 440}px`,
         backgroundColor: 'var(--studio-surface-1)',
         borderColor: 'var(--studio-border-subtle)',
-      }}
-    >
-      {/* Drawer Header */}
-      <div
-        className="flex items-center justify-between gap-2 px-3 h-9 border-b shrink-0 overflow-x-auto studio-scroll"
-        style={{ borderColor: isOpen ? 'var(--studio-border-subtle)' : 'transparent' }}
-      >
-        <div className="flex items-center gap-2 min-w-0 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleOpen}
-            aria-expanded={isOpen}
-            className="flex items-center gap-1.5 text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap"
-            style={{ color: 'var(--studio-text-primary)' }}
-          >
-            {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-            <Code2 className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Code</span>
-          </button>
+      }
+    : {
+        height: isOpen ? (panelSize ? `${panelSize}px` : 'var(--code-drawer-height)') : '36px',
+        backgroundColor: 'var(--studio-surface-1)',
+        borderColor: 'var(--studio-border-subtle)',
+      };
 
-          {/* Language Switcher Tabs */}
+  return (
+    <section
+      aria-label={`Live ${langMeta.label} Code Editor`}
+      data-testid="code-drawer"
+      data-layout={effectiveLayout}
+      className={`relative flex flex-col shrink-0 min-w-0 min-h-0 ${
+        isRightSplit ? 'border-l h-full' : 'border-t'
+      }`}
+      style={containerStyle}
+    >
+      {/* Drag Resize Handle */}
+      {isOpen && onResizeStart && (
+        <div
+          role="separator"
+          aria-orientation={isRightSplit ? 'vertical' : 'horizontal'}
+          aria-label={isRightSplit ? 'Resize code panel width' : 'Resize code drawer height'}
+          data-testid="code-drawer-resize-handle"
+          onPointerDown={onResizeStart}
+          className={
+            isRightSplit ? 'code-drawer-resize-handle-col' : 'code-drawer-resize-handle-row'
+          }
+        />
+      )}
+
+      {/* Drawer Header */}
+      {isRightSplit ? (
+        <div
+          className="flex flex-col border-b shrink-0"
+          style={{ borderColor: 'var(--studio-border-subtle)' }}
+        >
+          {/* Row 1: Title, Language Tabs, Dock Switcher, Copy/Download */}
+          <div className="flex items-center justify-between gap-1.5 px-2.5 h-9 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={onToggleOpen}
+                aria-expanded={isOpen}
+                title="Collapse code panel"
+                className="flex items-center gap-1 text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap shrink-0"
+                style={{ color: 'var(--studio-text-primary)' }}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+                <Code2 className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Language Switcher Tabs */}
+              <div
+                role="tablist"
+                aria-label="Export language"
+                className="flex items-center p-0.5 rounded border shrink-0"
+                style={{
+                  backgroundColor: 'var(--studio-surface-2)',
+                  borderColor: 'var(--studio-border-subtle)',
+                }}
+              >
+                {EXPORT_LANGUAGES.map((item) => {
+                  const active = item.id === language;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => onChangeLanguage(item.id)}
+                      className="px-1.5 h-5 text-[11px] font-medium rounded-xs whitespace-nowrap cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--studio-accent-subtle)' : 'transparent',
+                        color: active ? 'var(--studio-text-primary)' : 'var(--studio-text-secondary)',
+                      }}
+                    >
+                      {item.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onChangeLayout && (
+                <div
+                  className="flex items-center p-0.5 rounded border shrink-0"
+                  style={{
+                    backgroundColor: 'var(--studio-surface-2)',
+                    borderColor: 'var(--studio-border-subtle)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeLayout('bottom')}
+                    aria-pressed={layout === 'bottom'}
+                    aria-label="Dock code panel at bottom"
+                    title="Bottom Drawer"
+                    className="p-1 rounded-xs cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: layout === 'bottom' ? 'var(--studio-accent-subtle)' : 'transparent',
+                      color:
+                        layout === 'bottom'
+                          ? 'var(--studio-text-primary)'
+                          : 'var(--studio-text-secondary)',
+                    }}
+                  >
+                    <PanelBottom className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeLayout('right')}
+                    disabled={!canUseRightSplit}
+                    aria-pressed={layout === 'right'}
+                    aria-label="Dock code panel on right split"
+                    title={
+                      canUseRightSplit
+                        ? 'Right Split'
+                        : 'Right Split requires a viewport at least 960px wide'
+                    }
+                    className="p-1 rounded-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    style={{
+                      backgroundColor: layout === 'right' ? 'var(--studio-accent-subtle)' : 'transparent',
+                      color:
+                        layout === 'right'
+                          ? 'var(--studio-text-primary)'
+                          : 'var(--studio-text-secondary)',
+                    }}
+                  >
+                    <PanelRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCopy}
+                aria-label={`Copy ${langMeta.shortLabel}`}
+                title={`Copy ${langMeta.label} to clipboard`}
+                className="studio-secondary-btn h-6 px-1.5 text-xs flex items-center gap-1 whitespace-nowrap"
+              >
+                {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadCode}
+                aria-label={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
+                title={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
+                className="studio-secondary-btn h-6 px-1.5 text-xs flex items-center gap-1 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>.{langMeta.extension}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Live Edit Toggle, Sync Status / Read-Only Badge, Manual Apply, Line Count */}
           <div
-            role="tablist"
-            aria-label="Export language"
-            className="flex items-center p-0.5 rounded border shrink-0"
+            className="flex items-center justify-between gap-2 px-2.5 py-1 border-t min-w-0 flex-wrap"
             style={{
               backgroundColor: 'var(--studio-surface-2)',
               borderColor: 'var(--studio-border-subtle)',
             }}
           >
-            {EXPORT_LANGUAGES.map((item) => {
-              const active = item.id === language;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onChangeLanguage(item.id)}
-                  className="px-2 h-5 text-[11px] font-medium rounded-xs whitespace-nowrap cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--studio-accent-subtle)' : 'transparent',
-                    color: active ? 'var(--studio-text-primary)' : 'var(--studio-text-secondary)',
-                  }}
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              {isCpp && onToggleLiveEdit && (
+                <label
+                  className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 select-none"
+                  style={{ color: 'var(--studio-text-secondary)' }}
+                  title="Toggle automatic live sync from C++17 code to Canvas"
                 >
-                  {item.shortLabel}
+                  <input
+                    type="checkbox"
+                    checked={liveEditEnabled}
+                    onChange={(e) => onToggleLiveEdit(e.target.checked)}
+                    aria-label="Live Edit"
+                  />
+                  <span>Live Edit</span>
+                </label>
+              )}
+
+              {renderStatusIndicator()}
+
+              {isCpp && onManualApply && (!liveEditEnabled || sizeExceeded || syncStatus === 'out_of_sync') && (
+                <button
+                  type="button"
+                  onClick={onManualApply}
+                  className="studio-primary-btn h-5 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  title="Apply current C++ draft to Canvas"
+                >
+                  <Play className="w-2.5 h-2.5" />
+                  <span>Apply</span>
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            <span
+              className="font-mono-tabular text-[11px] whitespace-nowrap shrink-0"
+              style={{ color: 'var(--studio-text-muted)' }}
+            >
+              {lineCount} lines
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="flex items-center justify-between gap-2 px-3 h-9 border-b shrink-0 overflow-x-auto studio-scroll"
+          style={{ borderColor: isOpen ? 'var(--studio-border-subtle)' : 'transparent' }}
+        >
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleOpen}
+              aria-expanded={isOpen}
+              className="flex items-center gap-1.5 text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap"
+              style={{ color: 'var(--studio-text-primary)' }}
+            >
+              {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+              <Code2 className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Code</span>
+            </button>
+
+            {/* Language Switcher Tabs */}
+            <div
+              role="tablist"
+              aria-label="Export language"
+              className="flex items-center p-0.5 rounded border shrink-0"
+              style={{
+                backgroundColor: 'var(--studio-surface-2)',
+                borderColor: 'var(--studio-border-subtle)',
+              }}
+            >
+              {EXPORT_LANGUAGES.map((item) => {
+                const active = item.id === language;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onChangeLanguage(item.id)}
+                    className="px-2 h-5 text-[11px] font-medium rounded-xs whitespace-nowrap cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--studio-accent-subtle)' : 'transparent',
+                      color: active ? 'var(--studio-text-primary)' : 'var(--studio-text-secondary)',
+                    }}
+                  >
+                    {item.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Edit Toggle (C++17 only) */}
+            {isCpp && onToggleLiveEdit && (
+              <label
+                className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 select-none"
+                style={{ color: 'var(--studio-text-secondary)' }}
+                title="Toggle automatic live sync from C++17 code to Canvas"
+              >
+                <input
+                  type="checkbox"
+                  checked={liveEditEnabled}
+                  onChange={(e) => onToggleLiveEdit(e.target.checked)}
+                  aria-label="Live Edit"
+                />
+                <span>Live Edit</span>
+              </label>
+            )}
+
+            {/* Sync Status / Read-Only Badge */}
+            {renderStatusIndicator()}
+
+            {/* Manual Apply CTA when Live Edit is paused or buffer exceeded 512 KB */}
+            {isCpp && onManualApply && (!liveEditEnabled || sizeExceeded || syncStatus === 'out_of_sync') && (
+              <button
+                type="button"
+                onClick={onManualApply}
+                className="studio-primary-btn h-5 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Apply current C++ draft to Canvas"
+              >
+                <Play className="w-2.5 h-2.5" />
+                <span>Apply</span>
+              </button>
+            )}
+
+            <span
+              className="hidden 2xl:inline font-mono-tabular text-[11px] whitespace-nowrap"
+              style={{ color: 'var(--studio-text-muted)' }}
+            >
+              {lineCount} lines
+            </span>
           </div>
 
-          <span
-            className="hidden xl:inline font-mono-tabular text-[11px] whitespace-nowrap"
-            style={{ color: 'var(--studio-text-muted)' }}
-          >
-            {lines.length} lines
-          </span>
-        </div>
-
-        {/* Section toggles & actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          {isOpen && (
-            <div
-              className="hidden xl:flex items-center gap-2.5 text-xs"
-              style={{ color: 'var(--studio-text-secondary)' }}
-            >
-              <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={options.includeState}
-                  onChange={(e) => onChangeOptions({ includeState: e.target.checked })}
-                />
-                <span>State</span>
-              </label>
-              <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={options.includeStyle}
-                  onChange={(e) => onChangeOptions({ includeStyle: e.target.checked })}
-                />
-                <span>Style</span>
-              </label>
-              {options.includeStyle && (
+          {/* Section toggles, layout toggle & actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            {isOpen && (
+              <div
+                className="hidden 2xl:flex items-center gap-2 text-xs"
+                style={{ color: 'var(--studio-text-secondary)' }}
+              >
                 <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
                   <input
                     type="checkbox"
-                    checked={options.includeAllStyleFields}
-                    onChange={(e) => onChangeOptions({ includeAllStyleFields: e.target.checked })}
+                    checked={options.includeState}
+                    onChange={(e) => onChangeOptions({ includeState: e.target.checked })}
                   />
-                  <span>Full Style</span>
+                  <span>State</span>
                 </label>
-              )}
-              <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={options.includeRenderFn}
-                  onChange={(e) => onChangeOptions({ includeRenderFn: e.target.checked })}
-                />
-                <span>RenderUI</span>
-              </label>
-            </div>
-          )}
+                <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={options.includeStyle}
+                    onChange={(e) => onChangeOptions({ includeStyle: e.target.checked })}
+                  />
+                  <span>Style</span>
+                </label>
+                {options.includeStyle && (
+                  <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={options.includeAllStyleFields}
+                      onChange={(e) => onChangeOptions({ includeAllStyleFields: e.target.checked })}
+                    />
+                    <span>Full Style</span>
+                  </label>
+                )}
+                <label className="inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={options.includeRenderFn}
+                    onChange={(e) => onChangeOptions({ includeRenderFn: e.target.checked })}
+                  />
+                  <span>RenderUI</span>
+                </label>
+              </div>
+            )}
 
-          <div className="flex items-center gap-1.5">
+            {/* Layout Dock Switcher: Bottom Drawer vs Right Split */}
+            {onChangeLayout && (
+              <div
+                className="flex items-center p-0.5 rounded border shrink-0"
+                style={{
+                  backgroundColor: 'var(--studio-surface-2)',
+                  borderColor: 'var(--studio-border-subtle)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeLayout('bottom')}
+                  aria-pressed={layout === 'bottom'}
+                  aria-label="Dock code panel at bottom"
+                  title="Bottom Drawer"
+                  className="p-1 rounded-xs cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: layout === 'bottom' ? 'var(--studio-accent-subtle)' : 'transparent',
+                    color:
+                      layout === 'bottom'
+                        ? 'var(--studio-text-primary)'
+                        : 'var(--studio-text-secondary)',
+                  }}
+                >
+                  <PanelBottom className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeLayout('right')}
+                  disabled={!canUseRightSplit}
+                  aria-pressed={layout === 'right'}
+                  aria-label="Dock code panel on right split"
+                  title={
+                    canUseRightSplit
+                      ? 'Right Split'
+                      : 'Right Split requires a viewport at least 960px wide'
+                  }
+                  className="p-1 rounded-xs cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: layout === 'right' ? 'var(--studio-accent-subtle)' : 'transparent',
+                    color:
+                      layout === 'right'
+                        ? 'var(--studio-text-primary)'
+                        : 'var(--studio-text-secondary)',
+                  }}
+                >
+                  <PanelRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopy}
+                aria-label={`Copy ${langMeta.shortLabel}`}
+                title={`Copy ${langMeta.label} to clipboard`}
+                className="studio-secondary-btn h-6 px-2 text-xs flex items-center gap-1 whitespace-nowrap"
+              >
+                {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>
+                  {copied ? (
+                    'Copied'
+                  ) : (
+                    <>
+                      Copy<span className="hidden lg:inline"> {langMeta.shortLabel}</span>
+                    </>
+                  )}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadCode}
+                aria-label={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
+                title={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
+                className="studio-secondary-btn h-6 px-2 text-xs flex items-center gap-1 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>
+                  <span className="hidden lg:inline">{nativeDesktop ? 'Save ' : 'Download '}</span>
+                  .{langMeta.extension}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Conflict Resolution Banner (when Canvas/MCP updated while C++ draft has errors) */}
+      {isOpen && isCpp && hasConflict && onResolveConflict && (
+        <div
+          data-testid="code-conflict-banner"
+          role="alert"
+          className="flex items-center justify-between gap-2 px-3 py-1.5 border-b text-xs shrink-0 flex-wrap"
+          style={{
+            backgroundColor: 'var(--studio-warning-bg)',
+            borderColor: 'var(--studio-warning-border)',
+            color: 'var(--studio-warning-fg)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              Canvas updated while your C++ draft has unsynced errors.
+            </span>
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={handleCopy}
-              aria-label={`Copy ${langMeta.shortLabel}`}
-              title={`Copy ${langMeta.label} to clipboard`}
-              className="studio-secondary-btn h-6 px-2 text-xs flex items-center gap-1 whitespace-nowrap"
+              onClick={() => onResolveConflict('canvas')}
+              className="studio-primary-btn h-6 px-2 text-[11px] whitespace-nowrap"
             >
-              {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-              <span>
-                {copied ? (
-                  'Copied'
-                ) : (
-                  <>
-                    Copy<span className="hidden lg:inline"> {langMeta.shortLabel}</span>
-                  </>
-                )}
-              </span>
+              Apply Canvas Code
             </button>
             <button
               type="button"
-              onClick={onDownloadCode}
-              aria-label={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
-              title={`${nativeDesktop ? 'Save' : 'Download'} .${langMeta.extension}`}
-              className="studio-secondary-btn h-6 px-2 text-xs flex items-center gap-1 whitespace-nowrap"
+              onClick={() => onResolveConflict('draft')}
+              className="studio-secondary-btn h-6 px-2 text-[11px] whitespace-nowrap"
             >
-              <Download className="w-3 h-3" />
-              <span>
-                <span className="hidden lg:inline">{nativeDesktop ? 'Save ' : 'Download '}</span>
-                .{langMeta.extension}
-              </span>
+              Keep My Draft
             </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Scrollable Code Surface */}
+      {/* Live Code Editor Surface */}
       {isOpen && (
-        <div
-          data-testid="cpp-code-preview"
-          data-language={language}
-          className="flex-1 overflow-auto studio-scroll px-3 py-2 font-mono-tabular text-xs leading-5"
-          style={{ backgroundColor: 'var(--studio-bg-canvas)' }}
-        >
-          <pre className="m-0">
-            <code>
-              {lines.map((line, idx) => (
-                <div key={idx} className="flex">
-                  <span
-                    className="select-none w-9 pr-3 text-right shrink-0"
-                    style={{ color: 'var(--studio-text-muted)' }}
-                  >
-                    {idx + 1}
-                  </span>
-                  <span className="whitespace-pre">
-                    {tokenizeLine(line, language).map((tok, tIdx) => (
-                      <span key={tIdx} style={{ color: TOKEN_COLOR[tok.kind] }}>
-                        {tok.text}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-              ))}
-            </code>
-          </pre>
-        </div>
+        <LiveCodeEditor
+          value={code}
+          language={language}
+          readOnly={isReadOnly}
+          diagnostics={isCpp ? diagnostics : EMPTY_DIAGNOSTICS}
+          highlightedRange={isCpp ? highlightedRange : null}
+          scrollToLineRequest={isCpp ? scrollToLineRequest : null}
+          onChange={(next) => onCodeChange?.(next)}
+          onCursorLineChange={onCursorLineChange}
+          onFocusChange={onEditorFocusChange}
+        />
       )}
     </section>
   );
